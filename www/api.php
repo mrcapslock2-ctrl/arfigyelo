@@ -23,6 +23,10 @@ try {
   // régebbi változat frissítése
   $cols = array_column($db->query('PRAGMA table_info(tokens)')->fetchAll(), 'name');
   if (!in_array('uid', $cols, true)) $db->exec('ALTER TABLE tokens ADD COLUMN uid INTEGER');
+  $db->exec('CREATE TABLE IF NOT EXISTS gvh_snap (code TEXT NOT NULL, d TEXT NOT NULL, chain TEXT NOT NULL, best REAL NOT NULL, normal REAL, PRIMARY KEY (code,d,chain))');
+  $db->exec('CREATE TABLE IF NOT EXISTS gvh_checked (code TEXT PRIMARY KEY, d TEXT NOT NULL, found INTEGER NOT NULL)');
+  $cols = array_column($db->query('PRAGMA table_info(products)')->fetchAll(), 'name');
+  if (!in_array('basket', $cols, true)) $db->exec('ALTER TABLE products ADD COLUMN basket INTEGER NOT NULL DEFAULT 0');
   $cols = array_column($db->query('PRAGMA table_info(prices)')->fetchAll(), 'name');
   if (!in_array('uid', $cols, true)) $db->exec('ALTER TABLE prices ADD COLUMN uid INTEGER');
   $old = $db->query('SELECT v FROM settings WHERE k="pass"')->fetchColumn();
@@ -145,7 +149,7 @@ if (in_array($a, ['users', 'userAdd', 'userUpdate', 'userDelete'], true)) {
 if ($a === 'all') {
   $names = []; foreach ($db->query('SELECT id,name FROM users') as $r) $names[(int)$r['id']] = $r['name'];
   $items = [];
-  foreach ($db->query('SELECT code,name,img FROM products') as $r) $items[$r['code']] = ['code' => $r['code'], 'name' => $r['name'], 'img' => $r['img'], 'entries' => []];
+  foreach ($db->query('SELECT code,name,img,basket FROM products') as $r) $items[$r['code']] = ['code' => $r['code'], 'name' => $r['name'], 'img' => $r['img'], 'basket' => (int)$r['basket'], 'entries' => []];
   foreach ($db->query('SELECT t,code,d,s,p,uid FROM prices ORDER BY d,t') as $r) {
     $c = $r['code'];
     if (!isset($items[$c])) $items[$c] = ['code' => $c, 'name' => '', 'img' => '', 'entries' => []];
@@ -154,12 +158,10 @@ if ($a === 'all') {
   out(['items' => array_values($items), 'me' => meOut($me)]);
 }
 
-if ($a === 'gvh') {
-  $code = (string)($_GET['code'] ?? '');
-  if (!preg_match('/^\d{8,14}$/', $code)) out(['found' => false]);
+function gvhFetch(PDO $db, string $DATA, string $code, bool $useCache = true): array {
   $cdir = $DATA . '/gvh'; if (!is_dir($cdir)) @mkdir($cdir, 0770, true);
   $cf = "$cdir/$code.json";
-  if (is_file($cf) && filemtime($cf) > time() - 3600) { echo file_get_contents($cf); exit; }
+  if ($useCache && is_file($cf) && filemtime($cf) > time() - 3600) return json_decode((string)file_get_contents($cf), true) ?: ['found' => false];
   $ctx = stream_context_create(['http' => ['timeout' => 8, 'ignore_errors' => true, 'header' => "Accept: application/json\r\nUser-Agent: Arfigyelo-szemelyes/1.0\r\n"]]);
   $raw = @file_get_contents('https://arfigyelo.gvh.hu/api/product/' . $code, false, $ctx);
   $st = 0; foreach ($http_response_header ?? [] as $h) if (preg_match('#^HTTP/\S+\s+(\d+)#', $h, $m)) $st = (int)$m[1];
@@ -169,10 +171,70 @@ if ($a === 'gvh') {
     $o = ['found' => true, 'name' => (string)($p['name'] ?? ''), 'imageUrl' => cleanImg($p['imageUrl'] ?? ''), 'packaging' => (string)($p['packaging'] ?? ''),
       'unit' => (string)($p['unit'] ?? ''), 'path' => (string)($p['categoryPath'] ?? ''),
       'chains' => array_map(fn($c) => ['name' => (string)($c['name'] ?? ''), 'prices' => $map($c['prices'] ?? []), 'max' => $map($c['pricesMax'] ?? []), 'same' => !empty($c['priceSameEverywhere'])], $p['chainStores'] ?? [])];
+    // napi pillanatkép az ártörténethez
+    $today = date('Y-m-d');
+    $ins = $db->prepare('INSERT OR REPLACE INTO gvh_snap (code,d,chain,best,normal) VALUES (?,?,?,?,?)');
+    foreach ($o['chains'] as $c) {
+      $pr = (array)$c['prices']; $vals = array_filter([$pr['NORMAL'] ?? null, $pr['DISCOUNTED'] ?? null, $pr['LOYALTY'] ?? null], fn($v) => is_numeric($v));
+      if ($vals && $c['name'] !== '') $ins->execute([$code, $today, $c['name'], min($vals), $pr['NORMAL'] ?? null]);
+    }
   }
-  $json = json_encode($o, JSON_UNESCAPED_UNICODE);
-  if ($st === 200 || $st === 404) @file_put_contents($cf, $json);
-  echo $json; exit;
+  if ($st === 200 || $st === 404) {
+    @file_put_contents($cf, json_encode($o, JSON_UNESCAPED_UNICODE));
+    $db->prepare('INSERT OR REPLACE INTO gvh_checked (code,d,found) VALUES (?,?,?)')->execute([$code, date('Y-m-d'), $o['found'] ? 1 : 0]);
+  }
+  return $o;
+}
+
+if ($a === 'gvh') {
+  $code = (string)($_GET['code'] ?? '');
+  if (!preg_match('/^\d{8,14}$/', $code)) out(['found' => false]);
+  out(gvhFetch($db, $DATA, $code));
+}
+
+// a figyelt termékek GVH-árainak napi frissítése (a kliens hívja betöltéskor; egyszerre legfeljebb ~20 mp)
+if ($a === 'refresh') {
+  $today = date('Y-m-d'); $start = microtime(true); $n = 0;
+  $q = $db->prepare("SELECT p.code FROM products p LEFT JOIN gvh_checked g ON g.code=p.code WHERE (g.d IS NULL OR g.d<>?) AND (g.found IS NULL OR g.found=1 OR g.d < date('now','-7 day')) ORDER BY g.d LIMIT 40");
+  $q->execute([$today]);
+  foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $c) {
+    if (!preg_match('/^\d{8,14}$/', (string)$c)) { $db->prepare('INSERT OR REPLACE INTO gvh_checked (code,d,found) VALUES (?,?,0)')->execute([$c, $today]); continue; }
+    if (microtime(true) - $start > 18) break;
+    gvhFetch($db, $DATA, (string)$c, false); $n++;
+  }
+  out(['refreshed' => $n]);
+}
+
+// GVH ártörténet: egy termékre vagy minden termékre (napi átlag és minimum a láncok legjobb árából)
+if ($a === 'gvhhist') {
+  $code = (string)($_GET['code'] ?? '');
+  $s = $db->prepare('SELECT d,chain,best FROM gvh_snap WHERE code=? ORDER BY d'); $s->execute([$code]);
+  out(['rows' => array_map(fn($r) => [$r['d'], $r['chain'], (float)$r['best']], $s->fetchAll())]);
+}
+if ($a === 'gvhall') {
+  $o = [];
+  foreach ($db->query('SELECT code,d,AVG(best) av,MIN(best) mn FROM gvh_snap GROUP BY code,d ORDER BY d') as $r) $o[$r['code']][] = [$r['d'], round((float)$r['av'], 2), (float)$r['mn']];
+  out(['series' => (object)$o]);
+}
+
+// export Excelhez (CSV, pontosvessző, UTF-8 BOM)
+if ($a === 'export') {
+  $kind = $_GET['kind'] ?? 'prices';
+  $f = fopen('php://temp', 'w+'); fwrite($f, "\xEF\xBB\xBF");
+  $num = fn($v) => $v === null ? '' : str_replace('.', ',', (string)$v);
+  if ($kind === 'gvh') {
+    fputcsv($f, ['Dátum', 'Vonalkód', 'Termék', 'Lánc', 'Legjobb ár (Ft)', 'Normál ár (Ft)'], ';');
+    foreach ($db->query('SELECT g.d,g.code,p.name,g.chain,g.best,g.normal FROM gvh_snap g LEFT JOIN products p ON p.code=g.code ORDER BY g.d,p.name,g.chain') as $r)
+      fputcsv($f, [$r['d'], $r['code'], $r['name'], $r['chain'], $num($r['best']), $num($r['normal'])], ';');
+  } else {
+    fputcsv($f, ['Dátum', 'Vonalkód', 'Termék', 'Bolt', 'Ár (Ft)', 'Rögzítette', 'Kosárban'], ';');
+    foreach ($db->query('SELECT x.d,x.code,p.name,x.s,x.p,u.name un,p.basket FROM prices x LEFT JOIN products p ON p.code=x.code LEFT JOIN users u ON u.id=x.uid ORDER BY x.d,x.t') as $r)
+      fputcsv($f, [$r['d'], $r['code'], $r['name'], $r['s'], $num($r['p']), $r['un'], $r['basket'] ? 'igen' : ''], ';');
+  }
+  rewind($f);
+  header('Content-Type: text/csv; charset=utf-8');
+  header('Content-Disposition: attachment; filename="arfigyelo-' . ($kind === 'gvh' ? 'gvh-arak' : 'arak') . '-' . date('Y-m-d') . '.csv"');
+  echo stream_get_contents($f); exit;
 }
 
 // --- módosítások (közös lista) ---
@@ -191,7 +253,7 @@ $addPrice = function (string $code, $x, int $who) use ($db) {
 $db->beginTransaction();
 switch ($a) {
   case 'price': $up($code, $body['name'] ?? '', $body['img'] ?? ''); $addPrice($code, $body, $uid); break;
-  case 'product': $up($code, $body['name'] ?? '', $body['img'] ?? ''); break;
+  case 'product': $up($code, $body['name'] ?? '', $body['img'] ?? ''); if (isset($body['basket'])) $db->prepare('UPDATE products SET basket=? WHERE code=?')->execute([$body['basket'] ? 1 : 0, $code]); break;
   case 'delPrice':
     $s = $db->prepare('SELECT uid FROM prices WHERE t=? AND code=?'); $s->execute([(int)($body['t'] ?? 0), $code]); $owner = $s->fetchColumn();
     if ($owner !== false && !$isAdmin && (int)$owner !== $uid) { $db->rollBack(); out(['error' => 'jogosultsag'], 403); }
