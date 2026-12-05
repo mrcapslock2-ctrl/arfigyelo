@@ -18,3 +18,13 @@ Az adatok a szerveren a `/opt/arfigyelo/data/arfigyelo.sqlite` fájlban vannak, 
 Elfelejtett jelszó: egy másik admin állít újat a Felhasználók panelen. Ha nincs másik admin: `docker exec arfigyelo-web-1 php -r '$d=new PDO("sqlite:/var/arfigyelo/arfigyelo.sqlite");$d->prepare("UPDATE users SET pass=? WHERE name=?")->execute([password_hash("UjJelszo123",PASSWORD_DEFAULT),"admin"]);'`
 
 A GVH-adatok a GVH Árfigyelő oldal belső adatforrásából jönnek (nem hivatalos felület), termékenként legfeljebb óránként egyszer kérdezi le.
+
+## Napi feladat és mentés
+
+A telepítő egy `arfigyelo-daily` időzítőt is beállít (minden nap 05:20 körül): elmenti az összes figyelt termék GVH-árát, és biztonsági mentést készít a `/opt/arfigyelo/data/backups/` mappába (30 napig megőrzi). Kézzel: `systemctl start arfigyelo-daily.service`, napló: `journalctl -u arfigyelo-daily.service`.
+Admin a Felhasználók panelen a teljes adatbázist is letöltheti. Visszaállítás: a konténer leállítása után a kiválasztott mentést `/opt/arfigyelo/data/arfigyelo.sqlite` néven kell visszamásolni.
+
+## Offline és közeli boltok
+
+Az app a telefonon tárolódik (service worker), gyenge térerőn is megnyílik; a mentések sorban állnak, és a kapcsolat visszatérésekor felmennek.
+A „Közeli boltok” a GVH bolt-listájából és a telefon helyadatából mutatja a legközelebbi boltokat; ha a helyadat engedélyezve van, megnyitáskor magától kiválasztja azt a boltot, amelyikben épp vagy (200 m-en belül).

@@ -25,5 +25,29 @@ if ! grep -q "$DOMAIN" "$CADDYFILE"; then
 fi
 docker exec "$CADDY" caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
 
+# napi feladat: GVH-árak mentése minden figyelt termékhez + biztonsági mentés (30 napig megőrizve, /opt/arfigyelo/data/backups)
+cat > /etc/systemd/system/arfigyelo-daily.service <<'UNIT'
+[Unit]
+Description=Arfigyelo napi GVH-frissites es biztonsagi mentes
+After=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker exec arfigyelo-web-1 php /var/www/html/api.php daily
+UNIT
+cat > /etc/systemd/system/arfigyelo-daily.timer <<'UNIT'
+[Unit]
+Description=Arfigyelo napi feladat (05:20)
+[Timer]
+OnCalendar=*-*-* 05:20:00
+Persistent=true
+RandomizedDelaySec=600
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now arfigyelo-daily.timer >/dev/null
+systemctl start arfigyelo-daily.service || true
+journalctl -u arfigyelo-daily.service -n 1 --no-pager -o cat || true
+
 echo
 echo "KÉSZ: https://$DOMAIN  – első megnyitáskor jelszót kell választani."

@@ -50,6 +50,34 @@ function cleanImg($s): string {
 }
 function meOut(array $u): array { return ['id' => (int)$u['id'], 'name' => $u['name'], 'role' => $u['role']]; }
 
+function doBackup(PDO $db, string $DATA, bool $force = false): ?string {
+  $dir = $DATA . '/backups'; if (!is_dir($dir)) @mkdir($dir, 0770, true);
+  $f = $dir . '/arfigyelo-' . date('Y-m-d') . '.sqlite';
+  if (is_file($f) && !$force) return $f;
+  if (is_file($f)) @unlink($f);
+  try { $db->exec('VACUUM INTO ' . $db->quote($f)); } catch (Throwable $e) { return null; }
+  $all = glob($dir . '/arfigyelo-*.sqlite') ?: []; sort($all);
+  while (count($all) > 30) @unlink(array_shift($all));   // 30 napi mentés marad
+  return $f;
+}
+function refreshGvh(PDO $db, string $DATA, float $maxSec): int {
+  $today = date('Y-m-d'); $start = microtime(true); $n = 0;
+  $q = $db->prepare("SELECT p.code FROM products p LEFT JOIN gvh_checked g ON g.code=p.code WHERE (g.d IS NULL OR g.d<>?) AND (g.found IS NULL OR g.found=1 OR g.d < date('now','-7 day')) ORDER BY g.d");
+  $q->execute([$today]);
+  foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $c) {
+    if (!preg_match('/^\d{8,14}$/', (string)$c)) { $db->prepare('INSERT OR REPLACE INTO gvh_checked (code,d,found) VALUES (?,?,0)')->execute([$c, $today]); continue; }
+    if (microtime(true) - $start > $maxSec) break;
+    gvhFetch($db, $DATA, (string)$c, false); $n++;
+    if (PHP_SAPI === 'cli') usleep(300000);   // kíméletes tempó a GVH felé
+  }
+  return $n;
+}
+// napi feladat a szerver időzítőjéből: docker exec arfigyelo-web-1 php /var/www/html/api.php daily
+if (PHP_SAPI === 'cli') {
+  $n = refreshGvh($db, $DATA, 1800); $b = doBackup($db, $DATA);
+  echo date('c'), " GVH frissítve: $n termék; mentés: ", $b ?: 'HIBA', "\n"; exit;
+}
+
 $a = $_GET['a'] ?? '';
 $body = [];
 if ($_SERVER['REQUEST_METHOD'] === 'POST') { $body = json_decode(file_get_contents('php://input') ?: '', true) ?: []; $a = $body['a'] ?? $a; }
@@ -75,7 +103,7 @@ if ($a === 'login') {
 }
 $tok = (string)($_SERVER['HTTP_X_TOKEN'] ?? '');
 $s = $db->prepare('SELECT u.* FROM tokens t JOIN users u ON u.id=t.uid WHERE t.tok=? AND u.active=1'); $s->execute([hash('sha256', $tok)]);
-$me = $tok ? $s->fetch() : false;
+$me = $tok ? $s->fetch() : false; $s->closeCursor();
 if (!$me) out(['error' => 'belepes'], 401);
 $isAdmin = $me['role'] === 'admin';
 $uid = (int)$me['id'];
@@ -194,15 +222,42 @@ if ($a === 'gvh') {
 
 // a figyelt termékek GVH-árainak napi frissítése (a kliens hívja betöltéskor; egyszerre legfeljebb ~20 mp)
 if ($a === 'refresh') {
-  $today = date('Y-m-d'); $start = microtime(true); $n = 0;
-  $q = $db->prepare("SELECT p.code FROM products p LEFT JOIN gvh_checked g ON g.code=p.code WHERE (g.d IS NULL OR g.d<>?) AND (g.found IS NULL OR g.found=1 OR g.d < date('now','-7 day')) ORDER BY g.d LIMIT 40");
-  $q->execute([$today]);
-  foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $c) {
-    if (!preg_match('/^\d{8,14}$/', (string)$c)) { $db->prepare('INSERT OR REPLACE INTO gvh_checked (code,d,found) VALUES (?,?,0)')->execute([$c, $today]); continue; }
-    if (microtime(true) - $start > 18) break;
-    gvhFetch($db, $DATA, (string)$c, false); $n++;
-  }
+  $n = refreshGvh($db, $DATA, 15); doBackup($db, $DATA);
   out(['refreshed' => $n]);
+}
+
+// boltok a GVH listájából (helyadattal), naponta frissítve
+if ($a === 'shops') {
+  $cf = $DATA . '/shops.json';
+  if (!is_file($cf) || filemtime($cf) < time() - 86400) {
+    $ctx = stream_context_create(['http' => ['timeout' => 15, 'header' => "Accept: application/json\r\nUser-Agent: Arfigyelo-szemelyes/1.0\r\n"]]);
+    $sh = json_decode((string)@file_get_contents('https://arfigyelo.gvh.hu/api/shops', false, $ctx), true);
+    $cs = json_decode((string)@file_get_contents('https://arfigyelo.gvh.hu/api/chain-stores', false, $ctx), true);
+    if (!empty($sh['shops']) && !empty($cs['chainStores'])) {
+      $names = []; foreach ($cs['chainStores'] as $c) $names[$c['uuid']] = $c['name'];
+      $rows = [];
+      foreach ($sh['shops'] as $x) {
+        $la = $x['location']['latitude'] ?? null; $lo = $x['location']['longitude'] ?? null;
+        if (!is_numeric($la) || !is_numeric($lo) || !isset($names[$x['chainStoreUuid'] ?? ''])) continue;
+        $rows[] = [$names[$x['chainStoreUuid']], round((float)$la, 6), round((float)$lo, 6), trim(($x['postalCode'] ?? '') . ' ' . ($x['city'] ?? '')), (string)($x['address'] ?? '')];
+      }
+      if ($rows) @file_put_contents($cf, json_encode(['d' => date('Y-m-d'), 'shops' => $rows], JSON_UNESCAPED_UNICODE));
+    }
+  }
+  if (!is_file($cf)) out(['error' => 'gvh'], 502);
+  header('Cache-Control: private, max-age=86400');
+  echo file_get_contents($cf); exit;
+}
+
+// biztonsági mentés letöltése (admin)
+if ($a === 'backup') {
+  if (!$isAdmin) out(['error' => 'jogosultsag'], 403);
+  $f = doBackup($db, $DATA, true);
+  if (!$f || !is_file($f)) out(['error' => 'mentes'], 500);
+  header('Content-Type: application/octet-stream');
+  header('Content-Disposition: attachment; filename="' . basename($f) . '"');
+  header('Content-Length: ' . filesize($f));
+  readfile($f); exit;
 }
 
 // GVH ártörténet: egy termékre vagy minden termékre (napi átlag és minimum a láncok legjobb árából)

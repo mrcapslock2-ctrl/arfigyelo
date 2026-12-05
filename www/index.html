@@ -71,6 +71,10 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 .hist li{display:grid;grid-template-columns:minmax(0,1fr) auto 44px;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
 .hist .num{font-size:22px}.hist button{padding:0;min-height:40px;font-size:18px;background:none;border:0;color:var(--mute)}
 .danger{color:var(--up)}
+.nearb{min-height:32px;font-size:13px;padding:0 10px;margin-left:6px;border-radius:999px}
+#nearList{margin:4px 0 8px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+#nearList button{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;font-weight:400;padding:8px 12px;min-height:48px}
+#nearList button:last-child{border-bottom:0}#nearList .ad{font-size:13px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#nearList .km{font-weight:700;white-space:nowrap}
 .tabs{display:flex;gap:4px;margin:18px 0 0;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px}
 .tabs button{flex:1;border:0;background:none;min-height:40px;font-size:15px}.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg)}
 .hd{font:700 15px/1 'Barlow Condensed',sans-serif;color:var(--mute);margin:16px 0 6px;letter-spacing:.3px}
@@ -121,7 +125,8 @@ table.it td{padding:8px 4px;border-bottom:1px solid var(--line);vertical-align:m
 </section>
 
 <main id="app" hidden>
-<div class="here"><span>Ma itt vagyok:</span><div class="hchips" id="here"></div></div>
+<div class="here"><span>Ma itt vagyok:</span> <button type="button" id="nearBtn" class="nearb">⌖ Közeli boltok</button><div class="hchips" id="here"></div></div>
+<div id="nearList" hidden></div><p class="hint" id="hereShop" style="margin:0"></p>
 <form class="row" id="otherRow" hidden><input id="otherIn" placeholder="Bolt neve" autocomplete="off"><button type="submit">OK</button></form>
 <button class="tag" id="scanBtn" type="button">
   <b>Beolvasás</b><span>Tartsd a kamerát a vonalkódra – magától felismeri.</span>
@@ -165,6 +170,7 @@ table.it td{padding:8px 4px;border-bottom:1px solid var(--line);vertical-align:m
     <label for="uPass">Kezdő jelszó (min. 6 karakter)</label><div class="row"><input id="uPass" autocomplete="new-password"><button type="button" id="uGen">Generál</button></div>
     <label><input type="checkbox" id="uAdmin" style="width:auto;min-height:0;margin-right:8px">Admin jog</label>
     <div class="act"><button class="pri" type="submit">Felhasználó létrehozása</button></div><p class="hint" id="uMsg" role="status"></p></form>
+  <div class="gv"><h4>Biztonsági mentés</h4><p class="hint" style="margin:0 0 8px">A szerver naponta automatikusan ment (30 napig megőrzi). Innen letöltheted a teljes adatbázist, hogy legyen egy példány nálad is.</p><button type="button" id="bkBtn">Teljes mentés letöltése</button></div>
   <div class="act"><button type="button" data-close>Bezár</button></div>
 </div></div>
 <div class="ov" id="pwOv"><form class="sheet" id="pwForm"><h3>Jelszó módosítása</h3>
@@ -269,7 +275,7 @@ $('#loginForm').addEventListener('submit',async e=>{
   e.preventDefault();const user=$('#sUser').value.trim(),pw=$('#sPass').value;if(!user||!pw)return;$('#sMsg').textContent='…';
   try{const r=await fetch(API,{method:'POST',body:JSON.stringify({a:firstRun?'setup':'login',user,password:pw})});const j=await r.json();
     if(!j.token){$('#sMsg').textContent=ERR[j.error]||'Nem sikerült.';return}
-    tok=j.token;me=j.me;ls.set('arfTok',tok);ls.set('arfMe',me);showMe();$('#sPass').value='';$('#sMsg').textContent='';$('#setup').hidden=true;$('#app').hidden=false;rebuild();flush();
+    tok=j.token;me=j.me;ls.set('arfTok',tok);ls.set('arfMe',me);showMe();setTimeout(()=>nearby(true).catch(()=>{}),300);$('#sPass').value='';$('#sMsg').textContent='';$('#setup').hidden=true;$('#app').hidden=false;rebuild();flush();
   }catch{$('#sMsg').textContent='Nem érem el a szervert.'}
 });
 $('#settings').onclick=async()=>{if(!confirmOut())return;try{await fetch(API,{method:'POST',headers:H(),body:JSON.stringify({a:'logout'})})}catch{}outbox=[];ls.set('arfOutbox',outbox);showLogin()};
@@ -413,6 +419,37 @@ function renderInfl(){
 $('#inflView').addEventListener('click',e=>{const s=e.target.closest('[data-star]');if(s){const it=items[s.dataset.star];if(it)send({action:'product',code:it.code,basket:!it.basket});return}
   const k=e.target.closest('[data-k]');if(k){e.preventDefault();openDet(k.dataset.k)}});
 
+// ---------- közeli boltok (GVH bolt-lista + helyadat) ----------
+let shops=ls.get('arfShops',null),hereShop=ls.get('arfHereShop',null);
+function showHereShop(){$('#hereShop').textContent=hereShop&&sKey(hereShop.c)===sKey(here)?`${hereShop.c} – ${hereShop.city}, ${hereShop.addr}`:''}
+async function getShops(){
+  if(shops&&shops.at&&Date.now()-shops.at<7*864e5)return shops.list;
+  const r=await fetch(API+'?a=shops',{headers:H()});const j=await r.json();if(!j.shops)throw 0;
+  shops={at:Date.now(),list:j.shops};ls.set('arfShops',shops);return shops.list}
+const distKm=(a,b,c,d)=>{const R=6371,t=x=>x*Math.PI/180,x=Math.sin(t(c-a)/2)**2+Math.cos(t(a))*Math.cos(t(c))*Math.sin(t(d-b)/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
+const kmTxt=k=>k<1?Math.round(k*1000/10)*10+' m':fmt.format(Number(k.toFixed(k<10?1:0)))+' km';
+function locate(){return new Promise((ok,no)=>{if(!navigator.geolocation)return no(0);navigator.geolocation.getCurrentPosition(p=>ok(p.coords),no,{enableHighAccuracy:true,timeout:12000,maximumAge:60000})})}
+async function nearby(auto){
+  const box=$('#nearList');if(!auto){box.hidden=false;box.innerHTML='<p class="hint" style="padding:10px 12px;margin:0">Helyzet meghatározása…</p>'}
+  try{
+    const [pos,list]=await Promise.all([locate(),getShops()]);
+    const near=list.map(s=>({c:s[0],la:s[1],lo:s[2],city:s[3],addr:s[4],k:distKm(pos.latitude,pos.longitude,s[1],s[2])})).sort((a,b)=>a.k-b.k).slice(0,6);
+    if(auto){if(near[0]&&near[0].k<=0.2&&sKey(near[0].c)!==sKey(here)){pickShop(near[0]);toast(`Itt vagy: ${near[0].c} (${kmTxt(near[0].k)})`,null)}return}
+    box.innerHTML=near.length?near.map((n,i)=>`<button type="button" data-i="${i}"><span class="sb" style="${sty(n.c)}">${esc(n.c)}</span><span class="ad">${esc(n.city)}, ${esc(n.addr)}</span><span class="km">${esc(kmTxt(n.k))}</span></button>`).join(''):'<p class="hint" style="padding:10px 12px;margin:0">Nincs bolt a közelben.</p>';
+    box._near=near;
+  }catch(e){if(!auto)box.innerHTML='<p class="hint" style="padding:10px 12px;margin:0">'+(e&&e.code===1?'A helyadat nincs engedélyezve. A böngésző beállításaiban engedélyezd ennek az oldalnak.':'Nem sikerült a közeli boltokat lekérni. Próbáld újra.')+'</p>'}
+}
+function pickShop(n){hereShop={c:n.c,city:n.city,addr:n.addr};ls.set('arfHereShop',hereShop);setHere(n.c);showHereShop()}
+$('#nearBtn').onclick=()=>{const b=$('#nearList');if(!b.hidden&&b._near){b.hidden=true;return}nearby(false)};
+$('#nearList').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(!b)return;const n=$('#nearList')._near[Number(b.dataset.i)];if(n){pickShop(n);$('#nearList').hidden=true}});
+// ha a helyadat már engedélyezve van: megnyitáskor magától kiválasztja a boltot, amelyikben épp vagy
+(async()=>{try{if(navigator.permissions){const p=await navigator.permissions.query({name:'geolocation'});if(p.state==='granted')setTimeout(()=>{if(tok)nearby(true)},800)}}catch{}})();
+
+// ---------- biztonsági mentés (admin) ----------
+$('#bkBtn').onclick=async()=>{toast('Mentés készül…',null);
+  try{const r=await fetch(API+'?a=backup',{headers:H()});if(!r.ok)throw 0;const b=await r.blob();const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=`arfigyelo-mentes-${today()}.sqlite`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);toast('Mentés letöltve.',null)}
+  catch{toast('A mentés letöltése nem sikerült.',null)}};
+
 // ---------- export ----------
 async function doExport(kind){toast('Export készül…',null);
   try{const r=await fetch(API+'?a=export&kind='+kind,{headers:H()});if(r.status===401){showLogin();return}
@@ -435,7 +472,7 @@ function drawHere(){
 }
 $('#here').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;if(b.hasAttribute('data-other')){$('#otherRow').hidden=false;$('#otherIn').focus();return}setHere(b.dataset.s)});
 $('#otherRow').addEventListener('submit',e=>{e.preventDefault();const v=$('#otherIn').value.trim();if(v)setHere(v);$('#otherIn').value='';$('#otherRow').hidden=true});
-function setHere(s){here=s;ls.set('arfHere',s);drawHere()}
+function setHere(s){here=s;ls.set('arfHere',s);drawHere();if(typeof showHereShop==='function')showHereShop()}
 
 // ---------- live scanner ----------
 let stream=null,scanning=false,zr=null;
@@ -558,7 +595,9 @@ let tT;
 function toast(m,u){undoFn=u;$('#tMsg').textContent=m;$('#tUndo').hidden=!u;$('#toast').classList.add('on');clearTimeout(tT);tT=setTimeout(()=>$('#toast').classList.remove('on'),u?6000:2500)}
 $('#tUndo').onclick=()=>{if(undoFn)undoFn();undoFn=null;$('#toast').classList.remove('on')};
 
-if(!tok)showLogin();else{$('#app').hidden=false;showMe();rebuild();syncLabel();flush()}
+if(!tok)showLogin();else{$('#app').hidden=false;showMe();rebuild();syncLabel();flush();showHereShop()}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+window.addEventListener('offline',()=>setSync('wait',(outbox.length?outbox.length+' mentés vár – ':'')+'offline'));
 }
 </script>
 </body>
