@@ -79,6 +79,7 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 .rcr .why{display:inline-block;font-size:12px;font-weight:600;color:#a35f00;margin-left:4px}.rcr .pin{width:84px;min-height:38px;font-size:17px;text-align:right;grid-row:span 2;padding:0 6px}
 .rcr>:first-child{grid-row:span 2}.rcr .n,.rcr .t{grid-column:2}.rcr .num,.rcr .pin{grid-column:3}.rcr.q.nc{grid-template-columns:minmax(0,1fr) auto}.rcr.q.nc .n,.rcr.q.nc .t{grid-column:1}.rcr.q.nc .pin{grid-column:2}.rcr.q.nc .t{font-family:inherit}
 #rcDate{min-width:0;width:100%;box-sizing:border-box}
+.invite{display:block;white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:13px;color:var(--ink);user-select:text;-webkit-user-select:text}
 .rcr .gs{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.rcr .gs button.g{border-style:dashed}.rcr button{min-height:34px;font-size:13px;padding:0 10px}
 .wk{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:12px 0;background:var(--card)}.wk h4{margin:0 0 6px;font:800 20px/1.1 'Barlow Condensed',sans-serif}
 .wk .row2{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid var(--line);font-size:14px}.wk .row2:first-of-type{border-top:0}
@@ -288,7 +289,8 @@ async function showLogin(){
   $('#lTitle').textContent=firstRun?'Első indítás: admin fiók létrehozása':'Belépés';
   $('#lHint').textContent=firstRun?'Ezzel a fiókkal tudsz majd további felhasználókat létrehozni (jelszó: legalább 6 karakter).':'Add meg a felhasználóneved és a jelszavad.';
   $('#sSave').textContent=firstRun?'Admin fiók létrehozása':'Belépés';
-  setTimeout(()=>$('#sUser').focus(),50);
+  const inv=new URLSearchParams(location.search).get('u');if(inv&&!firstRun&&!$('#sUser').value)$('#sUser').value=inv;
+  setTimeout(()=>$(inv&&!firstRun?'#sPass':'#sUser').focus(),50);
 }
 const ERR={rovid:'A jelszó legalább 6 karakter legyen.',nev:'A név 2–40 karakter: betű, szám, szóköz, pont, kötőjel.',foglalt:'Ez a név már foglalt.',jelszo:'Hibás felhasználónév vagy jelszó.',utolso_admin:'Az utolsó admint nem lehet elvenni.',sajat:'Saját magadat nem tilthatod le és nem törölheted.',jogosultsag:'Ehhez nincs jogosultságod.'};
 $('#loginForm').addEventListener('submit',async e=>{
@@ -322,19 +324,28 @@ async function loadUsers(){
     $('#uList').dataset.users=JSON.stringify(j.users);
   }catch{$('#uList').innerHTML='<p class="hint">Nem érem el a szervert.</p>'}
 }
-$('#usersBtn').onclick=()=>{closeAll();$('#uName').value='';$('#uPass').value=genPw();$('#uAdmin').checked=false;$('#uMsg').textContent='';$('#usersOv').classList.add('on');loadUsers()};
+$('#usersBtn').onclick=()=>{closeAll();$('#uName').value='';$('#uPass').value=genPw();$('#uAdmin').checked=false;$('#uMsg').textContent='';$('#uMsg')._t=null;$('#usersOv').classList.add('on');loadUsers()};
+function inviteText(name,pw,isNew){const url=location.origin+location.pathname+'?u='+encodeURIComponent(name);
+  return `${isNew?`Szia ${name}! Meghívtalak az Árfigyelőbe – ezzel együtt követjük a bolti árakat.`:`Szia ${name}! Új jelszót kaptál az Árfigyelőhöz.`}\n\nMegnyitás: ${url}\nFelhasználónév: ${name}\nJelszó: ${pw}\n\nBelépés után a jelszót a „Jelszó módosítása” gombbal lecserélheted. Tipp: a böngésző menüjében a „Főképernyőhöz adás” után appként indul.`}
+function showInvite(name,pw,isNew){const t=inviteText(name,pw,isNew);
+  $('#uMsg').innerHTML=`<span style="display:block;margin-bottom:6px">${isNew?'Kész, létrehoztam.':'Új jelszó beállítva.'} Küldd el neki:</span><span class="invite">${esc(t)}</span>
+  <span class="act" style="display:flex;gap:8px;margin-top:8px;color:var(--ink)">${navigator.share?'<button type="button" class="pri" id="invShare">Megosztás…</button>':''}<button type="button" id="invCopy">Másolás</button></span>`;
+  $('#uMsg')._t=t;$('#uMsg').scrollIntoView({block:'nearest',behavior:'smooth'})}
+$('#uMsg').addEventListener('click',async e=>{const t=$('#uMsg')._t;if(!t)return;
+  if(e.target.id==='invShare'){try{await navigator.share({title:'Árfigyelő meghívó',text:t})}catch{}}
+  if(e.target.id==='invCopy'){try{await navigator.clipboard.writeText(t);toast('Kimásolva – illeszd be egy üzenetbe.',null)}catch{const r=document.createRange();r.selectNodeContents($('#uMsg .invite'));const sel=getSelection();sel.removeAllRanges();sel.addRange(r);toast('Jelöld ki és másold.',null)}}});
 $('#uGen').onclick=()=>{$('#uPass').value=genPw()};
 $('#uAdd').addEventListener('submit',async e=>{e.preventDefault();const name=$('#uName').value.trim(),password=$('#uPass').value;if(!name)return;$('#uMsg').textContent='…';
   try{const j=await api({a:'userAdd',name,password,role:$('#uAdmin').checked?'admin':'user'});
-    if(j.ok){$('#uMsg').textContent=`Kész. Add meg neki: felhasználónév „${name}”, jelszó „${password}”, cím: ${location.host}`;$('#uName').value='';$('#uPass').value=genPw();loadUsers()}
+    if(j.ok){showInvite(name,password,true);$('#uName').value='';$('#uPass').value=genPw();loadUsers()}
     else $('#uMsg').textContent=ERR[j.error]||'Nem sikerült.'}catch{$('#uMsg').textContent='Nem érem el a szervert.'}});
 $('#uList').addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const row=b.closest('[data-id]');const id=Number(row.dataset.id);
   const u=JSON.parse($('#uList').dataset.users||'[]').find(x=>x.id===id);if(!u)return;let body=null,msg='';
-  if(b.dataset.act==='pw'){const p=genPw();body={a:'userUpdate',id,password:p};msg=`${u.name} új jelszava: ${p}`}
+  if(b.dataset.act==='pw'){const p=genPw();body={a:'userUpdate',id,password:p};msg=[u.name,p]}
   if(b.dataset.act==='role')body={a:'userUpdate',id,role:u.role==='admin'?'user':'admin'};
   if(b.dataset.act==='active')body={a:'userUpdate',id,active:!u.active};
   if(b.dataset.act==='del'){if(!window.confirm(`Törlöd ${u.name} fiókját? Az általa rögzített árak megmaradnak.`))return;body={a:'userDelete',id}}
-  try{const j=await api(body);if(j.ok){if(msg){$('#uMsg').textContent=msg}else toast('Mentve.',null);loadUsers()}else toast(ERR[j.error]||'Nem sikerült.',null)}catch{}
+  try{const j=await api(body);if(j.ok){if(msg){showInvite(msg[0],msg[1],false)}else toast('Mentve.',null);loadUsers()}else toast(ERR[j.error]||'Nem sikerült.',null)}catch{}
 });
 $('#refresh').onclick=()=>{setSync('wait','Frissítés…');flush()};
 
