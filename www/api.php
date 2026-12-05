@@ -31,6 +31,7 @@ try {
   if (!in_array('basket', $cols, true)) $db->exec('ALTER TABLE products ADD COLUMN basket INTEGER NOT NULL DEFAULT 0');
   $cols = array_column($db->query('PRAGMA table_info(prices)')->fetchAll(), 'name');
   if (!in_array('uid', $cols, true)) $db->exec('ALTER TABLE prices ADD COLUMN uid INTEGER');
+  foreach (['pc' => 'TEXT', 'city' => 'TEXT', 'lat' => 'REAL', 'lon' => 'REAL', 'src' => 'TEXT'] as $c => $ty) if (!in_array($c, $cols, true)) $db->exec("ALTER TABLE prices ADD COLUMN $c $ty");
   $old = $db->query('SELECT v FROM settings WHERE k="pass"')->fetchColumn();
   if ($old !== false && !(int)$db->query('SELECT COUNT(*) FROM users')->fetchColumn()) {
     $db->prepare('INSERT INTO users (name,pass,role,created) VALUES ("admin",?,"admin",?)')->execute([$old, time()]);
@@ -116,6 +117,17 @@ function rcGuesses(string $key, string $text, array $maps, array $pn, array $pnT
     $v = 0.85 * $hit / count($tt); if ($hit && $v >= 0.4) $sc[$c] = max($sc[$c] ?? 0, $v); }
   arsort($sc); $o = []; foreach (array_slice($sc, 0, 3, true) as $c => $v) $o[] = ['code' => (string)$c, 'name' => $pn[$c] ?? (string)$c, 'score' => round($v, 2)];
   return $o;
+}
+function nearestPlace(string $DATA, float $la, float $lo): ?array {   // legközelebbi GVH-bolt települése (3 km-en belül)
+  static $list = null; if ($list === null) { $j = json_decode((string)@file_get_contents($DATA . '/shops.json'), true); $list = $j['shops'] ?? []; }
+  $best = null; $bd = 3.0;
+  foreach ($list as $x) { $dy = ($x[1] - $la) * 111.2; $dx = ($x[2] - $lo) * 111.2 * cos(deg2rad($la)); $d = sqrt($dx * $dx + $dy * $dy); if ($d < $bd && preg_match('/^(\d{4})\s+(.+)$/u', (string)$x[3], $m)) { $bd = $d; $best = [$m[1], trim($m[2])]; } }
+  return $best;
+}
+function receiptPlace(string $txt): ?array {   // irányítószám + település a blokk fejlécéből (a cég székhelye után jön a bolt címe)
+  $hits = []; $lines = array_slice(preg_split('/\R/u', $txt), 0, 16);
+  foreach ($lines as $l) if (preg_match('/(?<!\d)([1-9]\d{3})\s*,?\s+([A-ZÁÉÍÓÖŐÚÜŰ][\p{L}-]{2,}(?:\s[A-ZÁÉÍÓÖŐÚÜŰ][\p{L}-]{2,})?)/u', $l, $m)) $hits[] = [$m[1], mb_convert_case(mb_strtolower($m[2]), MB_CASE_TITLE)];
+  if (!$hits) return null; return $hits[count($hits) > 1 ? 1 : 0];
 }
 function refPrice(PDO $db, string $code): ?array {   // elfogadható ársáv: utolsó saját ár, vagy a legutóbbi GVH-árak
   $s = $db->prepare('SELECT p FROM prices WHERE code=? ORDER BY d DESC,t DESC LIMIT 1'); $s->execute([$code]); $p = $s->fetchColumn();
@@ -294,10 +306,10 @@ if ($a === 'all') {
   $names = []; foreach ($db->query('SELECT id,name FROM users') as $r) $names[(int)$r['id']] = $r['name'];
   $items = [];
   foreach ($db->query('SELECT code,name,img,basket FROM products') as $r) $items[$r['code']] = ['code' => $r['code'], 'name' => $r['name'], 'img' => $r['img'], 'basket' => (int)$r['basket'], 'entries' => []];
-  foreach ($db->query('SELECT t,code,d,s,p,uid FROM prices ORDER BY d,t') as $r) {
+  foreach ($db->query('SELECT t,code,d,s,p,uid,pc,city FROM prices ORDER BY d,t') as $r) {
     $c = $r['code'];
     if (!isset($items[$c])) $items[$c] = ['code' => $c, 'name' => '', 'img' => '', 'entries' => []];
-    $items[$c]['entries'][] = ['t' => (int)$r['t'], 'd' => $r['d'], 's' => $r['s'], 'p' => (float)$r['p'], 'u' => $names[(int)$r['uid']] ?? ''];
+    $items[$c]['entries'][] = ['t' => (int)$r['t'], 'd' => $r['d'], 's' => $r['s'], 'p' => (float)$r['p'], 'u' => $names[(int)$r['uid']] ?? ''] + ($r['city'] ? ['c' => $r['city'], 'pc' => (string)$r['pc']] : []);
   }
   out(['items' => array_values($items), 'me' => meOut($me)]);
 }
@@ -425,7 +437,7 @@ if ($a === 'receipt') {
     if ($it['status'] === 'check') $it['guess'] = array_values(array_filter(rcGuesses($it['key'], $it['text'], $maps, $pn, $pnTok), fn($g) => $g['code'] !== $code));
   }
   unset($it);
-  out(['store' => $store, 'detectedStore' => $r['store'], 'date' => $r['date'], 'items' => $r['items'], 'lines' => $r['lines']]);
+  out(['place' => receiptPlace($txt), 'store' => $store, 'detectedStore' => $r['store'], 'date' => $r['date'], 'items' => $r['items'], 'lines' => $r['lines']]);
 }
 
 if ($a === 'weekly') out(weekly($db));
@@ -448,9 +460,9 @@ if ($a === 'export') {
     foreach ($db->query('SELECT g.d,g.code,p.name,g.chain,g.best,g.normal FROM gvh_snap g LEFT JOIN products p ON p.code=g.code ORDER BY g.d,p.name,g.chain') as $r)
       fputcsv($f, [$r['d'], $r['code'], $r['name'], $r['chain'], $num($r['best']), $num($r['normal'])], ';');
   } else {
-    fputcsv($f, ['Dátum', 'Vonalkód', 'Termék', 'Bolt', 'Ár (Ft)', 'Rögzítette', 'Kosárban'], ';');
-    foreach ($db->query('SELECT x.d,x.code,p.name,x.s,x.p,u.name un,p.basket FROM prices x LEFT JOIN products p ON p.code=x.code LEFT JOIN users u ON u.id=x.uid ORDER BY x.d,x.t') as $r)
-      fputcsv($f, [$r['d'], $r['code'], $r['name'], $r['s'], $num($r['p']), $r['un'], $r['basket'] ? 'igen' : ''], ';');
+    fputcsv($f, ['Dátum', 'Vonalkód', 'Termék', 'Bolt', 'Ár (Ft)', 'Rögzítette', 'Kosárban', 'Irányítószám', 'Település', 'Térség'], ';');
+    foreach ($db->query('SELECT x.d,x.code,p.name,x.s,x.p,u.name un,p.basket,x.pc,x.city FROM prices x LEFT JOIN products p ON p.code=x.code LEFT JOIN users u ON u.id=x.uid ORDER BY x.d,x.t') as $r)
+      fputcsv($f, [$r['d'], $r['code'], $r['name'], $r['s'], $num($r['p']), $r['un'], $r['basket'] ? 'igen' : '', $r['pc'], $r['city'], $r['city'] ? ((($r['pc'][0] ?? '') === '1' || stripos($r['city'], 'budapest') !== false) ? 'Budapest' : 'vidék') : ''], ';');
   }
   rewind($f);
   header('Content-Type: text/csv; charset=utf-8');
@@ -466,10 +478,18 @@ $up = function (string $code, $name, $img) use ($db) {
   if (is_string($name) && trim($name) !== '') $db->prepare('UPDATE products SET name=? WHERE code=?')->execute([mb_substr(trim($name), 0, 200), $code]);
   $i = cleanImg($img); if ($i !== '') $db->prepare('UPDATE products SET img=? WHERE code=?')->execute([$i, $code]);
 };
-$addPrice = function (string $code, $x, int $who) use ($db) {
+$addPrice = function (string $code, $x, int $who) use ($db, $DATA) {
   $p = (float)($x['p'] ?? -1); $t = (int)($x['t'] ?? 0); $d = (string)($x['d'] ?? '');
   if ($p < 0 || $t <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) return;
-  $db->prepare('INSERT OR IGNORE INTO prices (t,code,d,s,p,uid) VALUES (?,?,?,?,?,?)')->execute([$t, $code, $d, mb_substr((string)($x['s'] ?? ''), 0, 60), $p, $who]);
+  // hol rögzítették: irányítószám + település (bolt, blokk vagy GPS alapján); a koordináta ~100 m-re kerekítve
+  $pc = preg_match('/^[1-9]\d{3}$/', (string)($x['pc'] ?? '')) ? (string)$x['pc'] : null;
+  $city = trim(mb_substr(preg_replace('/[^\p{L}\s.-]/u', '', (string)($x['city'] ?? '')), 0, 40)) ?: null;
+  $la = is_numeric($x['lat'] ?? null) && abs((float)$x['lat']) <= 90 ? round((float)$x['lat'], 3) : null;
+  $lo = is_numeric($x['lon'] ?? null) && abs((float)$x['lon']) <= 180 ? round((float)$x['lon'], 3) : null;
+  $src = in_array($x['src'] ?? '', ['bolt', 'blokk', 'gps', 'kézi'], true) ? $x['src'] : null;
+  if (!$city && $la !== null && $lo !== null && ($np = nearestPlace($DATA, $la, $lo))) { [$pc, $city] = $np; $src = $src ?: 'gps'; }
+  if ($pc && !$city && $pc[0] === '1') $city = 'Budapest';
+  $db->prepare('INSERT OR IGNORE INTO prices (t,code,d,s,p,uid,pc,city,lat,lon,src) VALUES (?,?,?,?,?,?,?,?,?,?,?)')->execute([$t, $code, $d, mb_substr((string)($x['s'] ?? ''), 0, 60), $p, $who, $pc, $city, $la, $lo, $src]);
 };
 $db->beginTransaction();
 switch ($a) {

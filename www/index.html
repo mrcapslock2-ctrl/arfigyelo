@@ -372,7 +372,7 @@ function renderHist(){
   let h='',last='';
   f.slice(0,histLimit).forEach(r=>{if(r.x.d!==last){last=r.x.d;h+=`<div class="hd">${esc(dTxt(r.x.d))}</div>`}
     const c=r.pv?(r.x.p-r.pv.p)/r.pv.p*100:null;
-    h+=`<button type="button" class="hr" data-k="${esc(r.it.code)}"><span class="n">${esc(r.it.name||'Kód '+r.it.code)}</span><span class="num">${esc(ft(r.x.p))}</span><span class="m">${badge(r.x.s)} ${chgHtml(c)}${r.x.u?' · '+esc(r.x.u):''}</span></button>`});
+    h+=`<button type="button" class="hr" data-k="${esc(r.it.code)}"><span class="n">${esc(r.it.name||'Kód '+r.it.code)}</span><span class="num">${esc(ft(r.x.p))}</span><span class="m">${badge(r.x.s)} ${chgHtml(c)}${r.x.u?' · '+esc(r.x.u):''}${placeHtml(r.x)}</span></button>`});
   if(f.length>histLimit)h+=`<button type="button" id="histMore" style="width:100%">Továbbiak (${f.length-histLimit})</button>`;
   $('#histView').innerHTML=h;
   const m=$('#histMore');if(m)m.onclick=()=>{histLimit+=300;renderHist()};
@@ -411,7 +411,7 @@ function renderInfl(){loadWeekly();
   const gv={};if(gvhAll)codes.forEach(c=>{if(gvhAll[c])gv[c]=gvhAll[c].map(r=>[r[0],r[1]])});
   const dates=[...Object.values(own).flat().map(r=>r[0]),...Object.values(gv).flat().map(r=>r[0])].sort();
   let h=`<p class="hint">${marked.length?`A kosárban <b>${marked.length}</b> megjelölt termék van (★).`:'Még nincs megjelölt termék, ezért minden termék beleszámít. Jelöld ★-gal, amit rendszeresen veszel – így pontosabb lesz.'} Az index azt mutatja, mennyibe kerülne ugyanez a kosár (minden termékből egy) a kezdőponthoz képest; két rögzítés között a legutóbbi ismert árral számol.</p>`;
-  if(!dates.length){$('#inflView').innerHTML=h+'<div class="empty">Még nincs adat. Rögzíts árakat – a GVH-árakat a szerver naponta magától menti a beolvasott termékekhez.</div>';return}
+  if(!dates.length){$('#inflView').innerHTML=regionHtml()+h+'<div class="empty">Még nincs adat. Rögzíts árakat – a GVH-árakat a szerver naponta magától menti a beolvasott termékekhez.</div>';return}
   const first=dates[0],span=(new Date(today())-new Date(first))/864e5,gran=span<=31?'day':span<=92?'week':'month';
   const pers=periods(first,gran),labels=pers.map(p=>p.label);
   const Io=chainIndex(own,codes,pers),Ig=chainIndex(gv,codes,pers);
@@ -432,7 +432,7 @@ function renderInfl(){loadWeekly();
     <td><button type="button" class="star" data-star="${esc(r.it.code)}" aria-pressed="${!!r.it.basket}" aria-label="Kosárba">${r.it.basket?'★':'☆'}</button></td>
     <td><a href="#" data-k="${esc(r.it.code)}" style="color:inherit">${esc(r.it.name||'Kód '+r.it.code)}</a></td>
     <td class="r">${r.f?esc(fmt.format(r.f.p))+' → '+esc(ft(r.l.p)):'–'}</td><td class="r ${r.c>0?'up':r.c<0?'dn':''}">${pct(r.c)}</td><td class="r ${r.gc>0?'up':r.gc<0?'dn':''}">${pct(r.gc)}</td></tr>`).join('')}</tbody></table>`;
-  $('#inflView').innerHTML=weeklyHtml()+h;pushState();
+  $('#inflView').innerHTML=weeklyHtml()+regionHtml()+h;pushState();
 }
 $('#inflView').addEventListener('click',e=>{const s=e.target.closest('[data-star]');if(s){const it=items[s.dataset.star];if(it)send({action:'product',code:it.code,basket:!it.basket});return}
   const k=e.target.closest('[data-k]');if(k){e.preventDefault();openDet(k.dataset.k)}});
@@ -445,6 +445,19 @@ async function getShops(){
   const r=await fetch(API+'?a=shops',{headers:H()});const j=await r.json();if(!j.shops)throw 0;
   shops={at:Date.now(),list:j.shops};ls.set('arfShops',shops);return shops.list}
 const distKm=(a,b,c,d)=>{const R=6371,t=x=>x*Math.PI/180,x=Math.sin(t(c-a)/2)**2+Math.cos(t(a))*Math.cos(t(c))*Math.sin(t(d-b)/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
+// ---------- hely rögzítése: minden árhoz irányítószám + település ----------
+let lastPos=ls.get('arfPos',null);
+function refreshPos(){if(!navigator.geolocation)return;getShops().catch(()=>{});locate().then(c=>{lastPos={lat:c.latitude,lon:c.longitude,at:Date.now()};ls.set('arfPos',lastPos)}).catch(()=>{})}
+const freshPos=()=>lastPos&&Date.now()-lastPos.at<20*60000?lastPos:null;
+const splitPlace=t=>{const m=String(t||'').trim().match(/^(\d{4})?\s*,?\s*(.*)$/);return{pc:m&&m[1]||'',city:(m&&m[2]||'').trim()}};
+function nearCity(pos){const l=shops&&shops.list;if(!l||!pos)return null;let b=null,bd=3;for(const x of l){const d=distKm(pos.lat,pos.lon,x[1],x[2]);if(d<bd){bd=d;b=x}}return b?splitPlace(b[3]):null}
+function placeNow(store){const o={},pos=freshPos();if(pos){o.lat=+pos.lat.toFixed(3);o.lon=+pos.lon.toFixed(3);o.src='gps'}
+  if(hereShop&&sKey(hereShop.c)===sKey(store||here)){const p=splitPlace(hereShop.city);if(p.city){o.pc=p.pc;o.city=p.city;o.src='bolt'}}
+  else if(pos){const p=nearCity(pos);if(p&&p.city){o.pc=p.pc;o.city=p.city}}return o}
+const isBp=x=>x&&x.c?(String(x.pc||'')[0]==='1'||/budapest/i.test(x.c)):null;
+const ROM=['','I.','II.','III.','IV.','V.','VI.','VII.','VIII.','IX.','X.','XI.','XII.','XIII.','XIV.','XV.','XVI.','XVII.','XVIII.','XIX.','XX.','XXI.','XXII.','XXIII.'];
+const placeTxt=x=>!x||!x.c?'':isBp(x)&&/^1\d\d/.test(x.pc||'')?'Budapest '+(ROM[Number(String(x.pc).slice(1,3))]||''):x.c;
+const placeHtml=x=>x&&x.c?` <span class="who">· 📍 ${esc(placeTxt(x))}</span>`:'';
 const kmTxt=k=>k<1?Math.round(k*1000/10)*10+' m':fmt.format(Number(k.toFixed(k<10?1:0)))+' km';
 function locate(){return new Promise((ok,no)=>{if(!navigator.geolocation)return no(0);navigator.geolocation.getCurrentPosition(p=>ok(p.coords),no,{enableHighAccuracy:true,timeout:12000,maximumAge:60000})})}
 async function nearby(auto){
@@ -461,7 +474,7 @@ function pickShop(n){hereShop={c:n.c,city:n.city,addr:n.addr};ls.set('arfHereSho
 $('#nearBtn').onclick=()=>{const b=$('#nearList');if(!b.hidden&&b._near){b.hidden=true;return}nearby(false)};
 $('#nearList').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(!b)return;const n=$('#nearList')._near[Number(b.dataset.i)];if(n){pickShop(n);$('#nearList').hidden=true}});
 // ha a helyadat már engedélyezve van: megnyitáskor magától kiválasztja a boltot, amelyikben épp vagy
-(async()=>{try{if(navigator.permissions){const p=await navigator.permissions.query({name:'geolocation'});if(p.state==='granted')setTimeout(()=>{if(tok)nearby(true)},800)}}catch{}})();
+(async()=>{try{if(navigator.permissions){const p=await navigator.permissions.query({name:'geolocation'});if(p.state==='granted'){refreshPos();setTimeout(()=>{if(tok)nearby(true)},800)}}}catch{}})();
 
 // ---------- biztonsági mentés (admin) ----------
 $('#bkBtn').onclick=async()=>{toast('Mentés készül…',null);
@@ -484,7 +497,8 @@ $('#rcIn').addEventListener('change',async e=>{const f=e.target.files[0];e.targe
     if(isPdf&&f.size>6e6){$('#rc').innerHTML='<h3>Túl nagy PDF</h3><p class="hint">Legfeljebb 6 MB-os PDF tölthető fel.</p><div class="act"><button type="button" data-close>Bezár</button></div>';return}
     const img=isPdf?await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok('data:application/pdf;base64,'+String(r.result).split(',')[1]);r.onerror=no;r.readAsDataURL(f)}):await prepImage(f);const j=await api({a:'receipt',img,store:''});
     if(!j.items){$('#rc').innerHTML='<h3>Nem sikerült</h3><p class="hint">'+(j.error==='ocr'?(isPdf?'Nem találtam olvasható blokkot a PDF-ben.':'Nem találtam szöveget a képen. Próbáld egyenesen, jó fényben, közelebbről – a blokk töltse ki a képet.'):'A blokk feldolgozása nem sikerült.')+'</p><div class="act"><button type="button" data-close>Bezár</button></div>';return}
-    rc={store:j.store||here||'',date:j.date||today(),items:j.items.map((x,i)=>({...x,i,sel:x.status==='ok'}))};drawRc()}
+    const fresh=Date.now()-(f.lastModified||0)<15*60000,pn=fresh?placeNow(j.store||here):{};
+    rc={place:j.place?j.place[0]+' '+j.place[1]:pn.city?((pn.pc||'')+' '+pn.city).trim():'',psrc:j.place?'blokk':pn.city?pn.src:'',gps:fresh?freshPos():null,store:j.store||here||'',date:j.date||today(),items:j.items.map((x,i)=>({...x,i,sel:x.status==='ok'}))};drawRc()}
   catch{$('#rc').innerHTML='<h3>Nem sikerült</h3><p class="hint">Nem érem el a szervert – a blokk-beolvasáshoz kapcsolat kell.</p><div class="act"><button type="button" data-close>Bezár</button></div>'}});
 function drawRc(){
   const ok=rc.items.filter(x=>x.status==='ok'),ch=rc.items.filter(x=>x.status==='check'),nw=rc.items.filter(x=>x.status==='new');
@@ -502,6 +516,8 @@ function drawRc(){
   <div class="grid2" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:8px">
     <label style="margin:0">Bolt<select id="rcStore" style="width:100%;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font:inherit">${opts.map(o=>`<option ${sKey(o)===sKey(rc.store)?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
     <label style="margin:0">Dátum<input type="date" id="rcDate" value="${esc(rc.date)}"></label></div>
+  <label style="margin:8px 0 0">Hely (irányítószám, település)<input id="rcPlace" placeholder="pl. 1117 Budapest" value="${esc(rc.place)}" autocomplete="off"></label>
+  <p class="hint" style="margin:2px 0 0">${rc.psrc==='blokk'?'A blokkon lévő címből – javítsd, ha a cég székhelyét olvastam ki a bolt helyett.':rc.place?'A mostani helyzeted alapján.':'Nem találtam címet a blokkon – írd be, hogy a budapesti és vidéki árak összevethetők legyenek.'}</p>
   <p class="hint">Csak azok a sorok vannak előre kijelölve, amelyeket ebben a láncban már párosítottatok egy termékkel, és az áruk is szokásos. Semmi nem kerül mentésre a gomb megnyomása nélkül.</p>
   <div class="rcs">Biztosan azonosítva (${ok.length})</div>${ok.map(row).join('')||'<p class="hint">Még nincs – párosítsd lent a sorokat, legközelebb ezek maguktól felismerődnek.</p>'}
   ${ch.length?`<div class="rcs">⚠ Kérdéses – nézd át (${ch.length})</div><p class="hint">Az ár a mezőben javítható, ha rosszul olvastam.</p>${ch.map(row).join('')}`:''}
@@ -509,6 +525,7 @@ function drawRc(){
   <div class="act"><button type="button" data-close>Mégse</button><button class="pri" type="button" id="rcSave">Kijelöltek mentése (${rc.items.filter(x=>x.sel&&x.code).length})</button></div>`;
   $('#rcStore').onchange=e=>{rc.store=e.target.value;toast('Más láncnál a párosítások is mások – a blokkot érdemes újra beolvasni, ha a bolt rossz volt.',null)};
   $('#rcDate').onchange=e=>{rc.date=e.target.value||today()};
+  $('#rcPlace').oninput=e=>{rc.place=e.target.value;rc.psrc='kézi'};
   $('#rcSave').onclick=saveRc;
 }
 const rcCount=()=>{$('#rcSave').textContent=`Kijelöltek mentése (${rc.items.filter(y=>y.sel&&y.code).length})`};
@@ -522,8 +539,9 @@ function pairRc(x,c){if(!rc.store){toast('Előbb válaszd ki a boltot a blokk te
   send({action:'rmap',code:c,store:rc.store,key:x.key,text:x.text});
   rc.items.forEach(y=>{if(y.key===x.key){y.code=c;y.name=it?it.name:c;y.status=y.edited||y.status==='check'?'check':'ok';y.why=y.status==='check'?'te párosítottad – ellenőrizd az árat':'';y.guess=[];y.sel=true}});
   drawRc();toast('Párosítva – legközelebb ez a sor magától felismerődik.',null);return true}
+function rcLoc(){const p=splitPlace(rc.place),o={};if(p.city){o.pc=p.pc;o.city=p.city;o.src=rc.psrc||'kézi'}if(rc.gps&&rc.psrc!=='blokk'&&rc.psrc!=='kézi'){o.lat=+rc.gps.lat.toFixed(3);o.lon=+rc.gps.lon.toFixed(3)}return o}
 function saveRc(){const done=new Set();let n=0,t=Date.now();
-  rc.items.forEach(x=>{if(!x.sel||!x.code||done.has(x.code))return;done.add(x.code);send({action:'price',code:x.code,p:x.unit,s:rc.store,d:rc.date,t:t++});n++});
+  rc.items.forEach(x=>{if(!x.sel||!x.code||done.has(x.code))return;done.add(x.code);send({action:'price',code:x.code,p:x.unit,s:rc.store,d:rc.date,t:t++,...rcLoc()});n++});
   closeAll();toast(n?`${n} ár rögzítve a blokkról.`:'Nem volt kijelölt sor.',null);if(rc.store)setHere(rc.store)}
 let pickFor=null;
 function openPick(x){pickFor=x;$('#pickLine').textContent=`Blokksor: „${x.text}” – ${ft(x.unit)}`;$('#pickQ').value='';drawPick();$('#pickOv').classList.add('on');setTimeout(()=>$('#pickQ').focus(),60)}
@@ -534,6 +552,28 @@ $('#pickQ').addEventListener('input',drawPick);
 $('#pickClose').onclick=()=>$('#pickOv').classList.remove('on');
 $('#pickList').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(!b||!pickFor)return;
   if(pairRc(pickFor,b.dataset.c))$('#pickOv').classList.remove('on')});
+
+// ---------- Budapest kontra vidék ----------
+let regDays=ls.get('arfRegDays',90),regChain=ls.get('arfRegChain',false);
+function regionHtml(){
+  const from=regDays?new Date(Date.now()-regDays*864e5).toISOString().slice(0,10):'0000';
+  let nB=0,nV=0,nN=0;const g={};
+  for(const it of Object.values(items))for(const x of it.entries||[]){if(x.d<from)continue;const b=isBp(x);if(b===null){nN++;continue}b?nB++:nV++;
+    const k=it.code+(regChain?'|'+sKey(x.s):'');(g[k]=g[k]||{it,s:x.s,B:[],V:[]})[b?'B':'V'].push(x.p)}
+  const avg=a=>a.reduce((s,v)=>s+v,0)/a.length;
+  const rows=Object.values(g).filter(r=>r.B.length&&r.V.length).map(r=>({...r,b:avg(r.B),v:avg(r.V)})).map(r=>({...r,dp:(r.b-r.v)/r.v*100})).sort((a,b)=>Math.abs(b.dp)-Math.abs(a.dp));
+  const all=rows.length?rows.reduce((s,r)=>s+r.dp,0)/rows.length:null;
+  const per=[[30,'30 nap'],[90,'90 nap'],[365,'1 év'],[0,'Mind']].map(([d,l])=>`<button type="button" class="chip" style="min-height:36px;font-size:15px" aria-pressed="${regDays===d}" data-regd="${d}">${l}</button>`).join('');
+  return `<div class="wk" id="regio"><h4>Budapest kontra vidék</h4>
+  <div class="hchips" style="margin:2px 0 6px">${per}<button type="button" class="chip" style="min-height:36px;font-size:15px" aria-pressed="${regChain}" data-regc>Csak azonos láncon belül</button></div>
+  <div class="row2"><span>Rögzítések</span><b>Budapest ${nB} · vidék ${nV}${nN?` · hely nélkül ${nN}`:''}</b></div>
+  ${all==null?`<p class="hint" style="margin:6px 0 0">${nB+nV?'Még nincs olyan termék, amelynek az árát Budapesten és vidéken is rögzítettétek'+(regChain?' ugyanannál a láncnál':'')+'. Ha lesz, itt látod a különbséget.':'Mostantól minden ár mellé eltárolom, hol rögzítettétek (a kiválasztott boltból, a blokk címéből vagy a helyzetedből). Ha ugyanaz a termék Budapesten és vidéken is bekerül, itt látod az eltérést.'}</p>`
+  :`<div class="row2"><span>Átlagosan Budapesten (${rows.length} termék)</span><b class="${all>0?'up':all<0?'dn':''}">${all>0?'+':''}${fmt.format(all.toFixed(1))}%</b></div>
+  <div class="sub">Legnagyobb eltérések</div>
+  ${rows.slice(0,8).map(r=>`<div class="row2"><span>${esc(r.it.name||'Kód '+r.it.code)}${regChain?' '+badge(r.s):''}<br><small class="hint">Bp. ${esc(ft(Math.round(r.b)))} · vidék ${esc(ft(Math.round(r.v)))}</small></span><b class="${r.dp>0?'up':r.dp<0?'dn':''}">${r.dp>0?'+':''}${fmt.format(r.dp.toFixed(1))}%</b></div>`).join('')}
+  <p class="hint" style="margin:6px 0 0">Pozitív szám: Budapesten drágább. Az összevetés csak a mindkét helyen rögzített termékeket számolja, időszakonként átlagolva.</p>`}</div>`}
+$('#inflView').addEventListener('click',e=>{const d=e.target.closest('[data-regd]');if(d){regDays=Number(d.dataset.regd);ls.set('arfRegDays',regDays);render();return}
+  if(e.target.closest('[data-regc]')){regChain=!regChain;ls.set('arfRegChain',regChain);render()}});
 
 // ---------- heti összefoglaló + értesítés ----------
 let wk=null,wkAt=0;
@@ -625,7 +665,7 @@ $('#codeForm').addEventListener('submit',e=>{e.preventDefault();const c=$('#code
 
 // ---------- price form ----------
 function showFormImg(){const it=items[current];const u=pendingImg||safeImg(it&&it.img);$('#fImgBox').outerHTML=u?`<img class="th" id="fImgBox" src="${u}" alt="">`:`<span class="th" id="fImgBox">${esc(((it&&it.name)||'#').charAt(0).toUpperCase())}</span>`}
-function openForm(code,img){
+function openForm(code,img){refreshPos();
   current=String(code);const it=items[current];$('#fHist').hidden=!(it&&it.entries&&it.entries.length);pendingImg=(!it||!safeImg(it.img))?img:null;showFormImg();
   $('#fTitle').textContent=it?(it.name||'Kód '+current):'Új termék';
   $('#fName').value='';$('#nameWrap').hidden=!!(it&&it.name);$('#fPrice').value='';
@@ -647,7 +687,7 @@ function openForm(code,img){
 function savePrice(){
   const p=parseFloat($('#fPrice').value.replace(/\s/g,'').replace(',','.'));
   if(!(p>=0)){$('#fPrice').focus();return false}
-  const op={action:'price',code:current,p,s:here,d:today(),t:Date.now()};
+  const op={action:'price',code:current,p,s:here,d:today(),t:Date.now(),...placeNow(here)};
   const nm=$('#fName').value.trim();if(nm)op.name=nm;if(pendingImg)op.img=pendingImg;
   const before=items[current]&&stats(items[current]);
   send(op);closeAll();
@@ -673,7 +713,7 @@ function openDet(k){
   <div><small>Legolcsóbb</small><span class="num dn">${esc(ft(s.min.p))}</span><small>${badge(s.min.s)}</small></div>
   <div><small>Átlag</small><span class="num">${esc(ft(Math.round(avg)))}</span></div></div>
   <div id="dChart"></div>
-  <ul class="hist">${s.e.slice().reverse().map((x,i,a)=>{const pv=a[i+1];return`<li><span>${badge(x.s)} ${esc(dTxt(x.d))}${x.u?` <span class="who">· ${esc(x.u)}</span>`:''}<br>${chgHtml(pv?(x.p-pv.p)/pv.p*100:null)}</span><span class="num">${esc(ft(x.p))}</span>${isAdmin()||!x.u||(me&&x.u===me.name)?`<button type="button" data-del="${Number(x.t)}" aria-label="Törlés">✕</button>`:'<span></span>'}</li>`}).join('')}</ul>
+  <ul class="hist">${s.e.slice().reverse().map((x,i,a)=>{const pv=a[i+1];return`<li><span>${badge(x.s)} ${esc(dTxt(x.d))}${x.u?` <span class="who">· ${esc(x.u)}</span>`:''}${placeHtml(x)}<br>${chgHtml(pv?(x.p-pv.p)/pv.p*100:null)}</span><span class="num">${esc(ft(x.p))}</span>${isAdmin()||!x.u||(me&&x.u===me.name)?`<button type="button" data-del="${Number(x.t)}" aria-label="Törlés">✕</button>`:'<span></span>'}</li>`}).join('')}</ul>
   <div class="act"><button type="button" data-close>Bezár</button><button class="pri" type="button" id="dAdd">Új ár</button></div>
   <div class="act"><button type="button" id="dPhoto">${im?'Fotó cseréje':'Fotó hozzáadása'}</button>${isAdmin()?'<button type="button" class="danger" id="dDel">Termék törlése</button>':''}</div>`;
   gvhLookup(it.code).then(g=>{const box=$('#dGvh');if(!g||!box||!$('#detOv').classList.contains('on'))return;box.innerHTML=gvhHtml(g,s.last.p);
