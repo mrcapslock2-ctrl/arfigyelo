@@ -364,6 +364,7 @@ $('#histView').addEventListener('click',e=>{const b=e.target.closest('[data-k]')
 // ---------- Infláció: saját kosár árindexe ----------
 const dAdd=(d,n)=>{const x=new Date(d+'T12:00:00');x.setDate(x.getDate()+n);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};
 function periods(first,gran){const out=[],end=today();
+  if(gran==='day'){let d=first;while(d<=end){out.push({key:d,end:d,label:d.slice(5).replace('-','.')+'.'});d=dAdd(d,1)}return out}
   if(gran==='week'){let x=new Date(first+'T12:00:00');x.setDate(x.getDate()-((x.getDay()+6)%7));let d=dAdd(x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0'),0);
     while(d<=end){const e=dAdd(d,6);out.push({key:d,end:e<end?e:end,label:d.slice(5).replace('-','.')+'.'});d=dAdd(d,7)}}
   else{let [y,m]=first.split('-').map(Number);while(true){const k=y+'-'+String(m).padStart(2,'0');if(k+'-01'>end)break;const ld=new Date(y,m,0).getDate();const e=k+'-'+String(ld).padStart(2,'0');
@@ -375,13 +376,13 @@ function chainIndex(series,codes,pers){const I=[];let prev=null;
     if(k===0||!prev){I.push(Object.keys(cur).length?100:null)}else{let a=0,b=0;Object.keys(cur).forEach(c=>{if(prev[c]!=null){a+=cur[c];b+=prev[c]}});
       const base=I.slice().reverse().find(x=>x!=null);I.push(base==null?(Object.keys(cur).length?100:null):(b>0?base*a/b:base))}
     prev=cur});return I}
-function lineChart(lines,labels,unit){const W=320,H=170,P=8,vals=lines.flatMap(l=>l.v).filter(v=>v!=null);if(!vals.length||labels.length<2)return'';
-  let lo=Math.min(...vals),hi=Math.max(...vals);if(hi-lo<2){lo-=1;hi+=1}const n=labels.length;
-  const X=i=>P+i*(W-2*P)/(n-1),Y=v=>H-P-(v-lo)/(hi-lo)*(H-2*P);
+function lineChart(lines,labels,unit){const W=320,H=170,P=8,vals=lines.flatMap(l=>l.v).filter(v=>v!=null);if(!vals.length||!labels.length)return'';
+  let lo=Math.min(...vals),hi=Math.max(...vals);{const m=(hi+lo)/2,r=unit?m*0.08:8;if(hi-lo<r){lo=m-r/2;hi=m+r/2}}const n=labels.length;
+  const X=i=>n<2?W/2:P+i*(W-2*P)/(n-1),Y=v=>H-P-(v-lo)/(hi-lo)*(H-2*P);
   const path=(v,con)=>{let d='',pen=false;v.forEach((y,i)=>{if(y==null){if(!con)pen=false;return}d+=(pen?'L':'M')+X(i).toFixed(1)+' '+Y(y).toFixed(1)+' ';pen=true});return d};
   const base=!unit&&lo<=100&&hi>=100?`<line x1="${P}" x2="${W-P}" y1="${Y(100)}" y2="${Y(100)}" stroke="currentColor" stroke-opacity=".25" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>`:'';
   return `<svg class="ch2" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Árindex alakulása">${base}${lines.map(l=>`<path d="${path(l.v,l.con)}" fill="none" stroke="${l.c}" stroke-width="${l.w||2.5}" ${l.dash?'stroke-dasharray="5 4"':''} vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`+(l.dots?`<path d="${l.v.map((y,i)=>y==null?'':`M${X(i).toFixed(1)} ${Y(y).toFixed(1)}l0 0`).join('')}" stroke="${l.c}" stroke-width="7" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`:'')).join('')}</svg>
-  <div class="axis"><span>${esc(labels[0])}</span><span>${esc(labels[n-1])}</span></div>
+  <div class="axis"><span>${esc(labels[0])}</span><span>${n>1?esc(labels[n-1]):''}</span></div>
   <div class="leg">${lines.map(l=>`<span><i style="background:${l.c}"></i>${esc(l.name)}</span>`).join('')}<span>${unit?esc(unit):'100 = kezdőpont'}</span></div>`}
 const pct=v=>v==null||!isFinite(v)?'–':(v>0?'+':'')+fmt.format(Number(v.toFixed(1)))+'%';
 function renderInfl(){
@@ -393,18 +394,17 @@ function renderInfl(){
   const dates=[...Object.values(own).flat().map(r=>r[0]),...Object.values(gv).flat().map(r=>r[0])].sort();
   let h=`<p class="hint">${marked.length?`A kosárban <b>${marked.length}</b> megjelölt termék van (★).`:'Még nincs megjelölt termék, ezért minden termék beleszámít. Jelöld ★-gal, amit rendszeresen veszel – így pontosabb lesz.'} Az index azt mutatja, mennyibe kerülne ugyanez a kosár (minden termékből egy) a kezdőponthoz képest; két rögzítés között a legutóbbi ismert árral számol.</p>`;
   if(!dates.length){$('#inflView').innerHTML=h+'<div class="empty">Még nincs adat. Rögzíts árakat – a GVH-árakat a szerver naponta magától menti a beolvasott termékekhez.</div>';return}
-  const first=dates[0],span=(new Date(today())-new Date(first))/864e5,gran=span<=92?'week':'month';
+  const first=dates[0],span=(new Date(today())-new Date(first))/864e5,gran=span<=31?'day':span<=92?'week':'month';
   const pers=periods(first,gran),labels=pers.map(p=>p.label);
   const Io=chainIndex(own,codes,pers),Ig=chainIndex(gv,codes,pers);
   const lastOf=a=>{for(let i=a.length-1;i>=0;i--)if(a[i]!=null)return a[i];return null};
   const firstOf=a=>a.find(x=>x!=null);
   const ch=a=>{const f=firstOf(a),l=lastOf(a);return f&&l?(l/f-1)*100:null};
   const yr=a=>{if(gran!=='month'||a.length<13)return null;const l=a[a.length-1],p=a[a.length-13];return l&&p?(l/p-1)*100:null};
-  const per=gran==='week'?'hetente':'havonta';
+  const per=gran==='day'?'naponta':gran==='week'?'hetente':'havonta';
   h+=`<div class="kpi"><div class="own"><small>Saját áraid alapján</small><span class="kv">${pct(ch(Io))}</span><small>${esc(labels[0])} óta${yr(Io)!=null?' · 12 hó: '+pct(yr(Io)):''}</small></div>
     <div><small>GVH bolti árak alapján</small><span class="kv">${pct(ch(Ig))}</span><small>${Object.keys(gv).length?esc(labels[0])+' óta'+(yr(Ig)!=null?' · 12 hó: '+pct(yr(Ig)):''):'még nincs GVH-adat'}</small></div></div>`;
-  if(pers.length<2)h+='<p class="hint">Az index alakulása a második '+(gran==='week'?'héttől':'hónaptól')+' rajzolódik ki – addig gyűlik az adat.</p>';
-  else h+=lineChart([{name:'Saját árak',v:Io,c:'#d4a800',w:3},{name:'GVH (láncok átlaga)',v:Ig,c:'currentColor',dash:1}],labels)+`<p class="hint">Felbontás: ${per}.</p>`;
+  h+=lineChart([{name:'Saját árak',v:Io,c:'#d4a800',w:3,con:1,dots:pers.length<40},{name:'GVH (láncok átlaga)',v:Ig,c:'currentColor',dash:1,con:1,dots:pers.length<40}],labels)+`<p class="hint">Felbontás: ${per}${gran==='day'?' – az első hónapban minden nap egy új pont, utána heti, majd havi bontásra vált':''}. Az adatgyűjtés kezdete: ${esc(dTxt(first))}</p>`;
   // termékenként
   const rows=all.map(it=>{const e=sorted(it.entries);const f=e[0],l=e[e.length-1];const g=gvhAll&&gvhAll[it.code];
     return{it,f,l,c:f&&l&&e.length>1?(l.p/f.p-1)*100:null,gc:g&&g.length>1?(g[g.length-1][1]/g[0][1]-1)*100:null}})
@@ -569,14 +569,14 @@ function openDet(k){
   $('#dBasket').onclick=()=>{send({action:'product',code:it.code,basket:!it.basket});it.basket=!it.basket;$('#dBasket').setAttribute('aria-pressed',!!it.basket);$('#dBasket').textContent=it.basket?'★ Kosárban (infláció)':'☆ Kosárba (infláció)'};
   const drawProd=gh=>{const box=$('#dChart');if(!box)return;const own={};s.e.forEach(x=>{own[x.d]=x.p});
     const gmin={},gavg={};(gh||[]).forEach(([d,c,p])=>{(gavg[d]=gavg[d]||[]).push(p);gmin[d]=Math.min(gmin[d]??Infinity,p)});
-    let ds=[...new Set([...Object.keys(own),...Object.keys(gmin)])].sort();if(ds.length<2){box.innerHTML=ds.length?'<p class="hint">Az ártörténet grafikonja a második adatponttól látszik.</p>':'';return}
+    let ds=[...new Set([...Object.keys(own),...Object.keys(gmin)])].sort();if(!ds.length){box.innerHTML='';return}
     const avgA=a=>a.reduce((x,y)=>x+y,0)/a.length;
     let O=d=>own[d]??null,G=d=>gmin[d]??null,A=d=>gavg[d]?avgA(gavg[d]):null,note='';
     if(ds.length>45){ // hosszabb időszak: heti átlag, hogy a napi akciók ne tegyék olvashatatlanná
       const wk=d=>{const x=new Date(d+'T12:00:00');x.setDate(x.getDate()-((x.getDay()+6)%7));return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};
       const bo={},bg={},ba={};ds.forEach(d=>{const k=wk(d);if(own[d]!=null)(bo[k]=bo[k]||[]).push(own[d]);if(gmin[d]!=null)(bg[k]=bg[k]||[]).push(gmin[d]);if(gavg[d])(ba[k]=ba[k]||[]).push(avgA(gavg[d]))});
       ds=[...new Set(ds.map(wk))].sort();O=k=>bo[k]?avgA(bo[k]):null;G=k=>bg[k]?avgA(bg[k]):null;A=k=>ba[k]?avgA(ba[k]):null;note=' · heti átlag'}
-    box.innerHTML=lineChart([{name:'GVH átlag',v:ds.map(A),c:'currentColor',w:1.5,dash:1},{name:'GVH legolcsóbb',v:ds.map(G),c:'#0f8a3c',w:2},{name:'Saját árak',v:ds.map(O),c:'#d4a800',w:3,con:1,dots:1}],ds.map(d=>dTxt(d)),'Ft-ban'+note)};
+    box.innerHTML=lineChart([{name:'GVH átlag',v:ds.map(A),c:'currentColor',w:1.5,dash:1,con:1},{name:'GVH legolcsóbb',v:ds.map(G),c:'#0f8a3c',w:2,con:1,dots:ds.length<3},{name:'Saját árak',v:ds.map(O),c:'#d4a800',w:3,con:1,dots:1}],ds.map(d=>dTxt(d)),'Ft-ban'+note+(ds.length<14?' · naponta egy új pont':''))};
   drawProd(null);
   if(/^\d{8,14}$/.test(it.code))fetch(API+'?a=gvhhist&code='+encodeURIComponent(it.code),{headers:H()}).then(r=>r.json()).then(j=>{if($('#detOv').classList.contains('on'))drawProd(j.rows||[])}).catch(()=>{});
   $('#dName').onchange=()=>{const v=$('#dName').value.trim();if(v&&v!==it.name){send({action:'product',code:it.code,name:v});toast('Név mentve.',null)}};
