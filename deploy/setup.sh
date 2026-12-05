@@ -32,7 +32,7 @@ Description=Arfigyelo napi GVH-frissites es biztonsagi mentes
 After=docker.service
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/docker exec arfigyelo-web-1 php /var/www/html/api.php daily
+ExecStart=/usr/bin/docker exec -u www-data arfigyelo-web-1 php /var/www/html/api.php daily
 UNIT
 cat > /etc/systemd/system/arfigyelo-daily.timer <<'UNIT'
 [Unit]
