@@ -1,7 +1,7 @@
 // Árfigyelő – offline működés: az app maga a telefonon tárolódik, gyenge térerőn is azonnal megnyílik.
 // Az adatok (api.php) mindig a hálózatról jönnek; offline az app a legutóbb letöltött adatokat mutatja,
 // az új mentések pedig sorban állnak, amíg vissza nem jön a kapcsolat.
-const CACHE = 'arfigyelo-v8';
+const CACHE = 'arfigyelo-v9';
 const SHELL = ['./', 'index.html', 'manifest.json', 'icon-180.png', 'icon-192.png', 'icon-512.png',
   'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js'];
 

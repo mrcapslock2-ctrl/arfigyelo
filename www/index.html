@@ -77,6 +77,8 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 .rcr input[type=checkbox]{width:22px;height:22px;min-height:0;grid-row:span 2}.rcr .n{font-weight:600;overflow-wrap:anywhere}.rcr .t{font-size:12px;color:var(--mute);font-family:ui-monospace,monospace;overflow-wrap:anywhere}
 .rcr .num{font-size:19px;grid-row:span 2}.rcr.q{background:color-mix(in srgb,#f5a623 9%,transparent);border-left:3px solid #e0901a;padding-left:8px;border-radius:0 8px 8px 0;margin-top:4px}
 .rcr .why{display:inline-block;font-size:12px;font-weight:600;color:#a35f00;margin-left:4px}.rcr .pin{width:84px;min-height:38px;font-size:17px;text-align:right;grid-row:span 2;padding:0 6px}
+.rcr>:first-child{grid-row:span 2}.rcr .n,.rcr .t{grid-column:2}.rcr .num,.rcr .pin{grid-column:3}.rcr.q.nc{grid-template-columns:minmax(0,1fr) auto}.rcr.q.nc .n,.rcr.q.nc .t{grid-column:1}.rcr.q.nc .pin{grid-column:2}.rcr.q.nc .t{font-family:inherit}
+#rcDate{min-width:0;width:100%;box-sizing:border-box}
 .rcr .gs{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.rcr .gs button.g{border-style:dashed}.rcr button{min-height:34px;font-size:13px;padding:0 10px}
 .wk{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:12px 0;background:var(--card)}.wk h4{margin:0 0 6px;font:800 20px/1.1 'Barlow Condensed',sans-serif}
 .wk .row2{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid var(--line);font-size:14px}.wk .row2:first-of-type{border-top:0}
@@ -509,7 +511,7 @@ function drawRc(){
   const gs=x=>`<div class="gs">${(x.guess||[]).map(g=>`<button type="button" class="g" data-g="${esc(g.code)}">Talán: ${esc(g.name||g.code)}?</button>`).join('')}<button type="button" data-pair>${x.code?'Más termék…':'Én tudom, mi ez…'}</button></div>`;
   const row=x=>x.status==='ok'?`<div class="rcr" data-i="${x.i}"><input type="checkbox" data-sel ${x.sel?'checked':''} aria-label="Rögzítés">
     <span class="n">${esc(x.name)}${qty(x)}</span><span class="num">${esc(ft(x.unit))}</span><span class="t">${esc(x.text)}</span></div>`
-   :`<div class="rcr q" data-i="${x.i}">${x.code?`<input type="checkbox" data-sel ${x.sel?'checked':''} aria-label="Rögzítés">`:'<span></span>'}
+   :`<div class="rcr q${x.code?'':' nc'}" data-i="${x.i}">${x.code?`<input type="checkbox" data-sel ${x.sel?'checked':''} aria-label="Rögzítés">`:''}
     <span class="n"${x.code?'':' style="font-family:ui-monospace,monospace;font-weight:500"'}>${esc(x.code?x.name:x.text)}${qty(x)}${why(x)}</span>${pin(x)}
     <span class="t">${x.code?'Blokkon: „'+esc(x.text)+'”':'Nem tudom, melyik termék – ha te tudod, válaszd ki.'}</span>${gs(x)}</div>`;
   $('#rc').innerHTML=`<h3>Blokk</h3>
