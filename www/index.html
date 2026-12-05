@@ -71,6 +71,10 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 .hist li{display:grid;grid-template-columns:minmax(0,1fr) auto 44px;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
 .hist .num{font-size:22px}.hist button{padding:0;min-height:40px;font-size:18px;background:none;border:0;color:var(--mute)}
 .danger{color:var(--up)}
+.ur{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:10px 0;border-top:1px solid var(--line);align-items:center}
+.ur b{font-weight:600;overflow-wrap:anywhere}.ur .hint{margin:0;font-size:13px}.ur .btns{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}
+.ur .btns button{min-height:38px;font-size:13px;padding:0 10px}.tagr{font-size:11px;font-weight:700;border-radius:5px;padding:1px 6px;background:var(--tag);color:#141414;margin-left:6px}
+.off{opacity:.55}.who{font-size:12px;color:var(--mute)}
 .gv{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:var(--card)}
 .gv h4{margin:0 0 4px;font-size:13px;color:var(--mute);font-weight:600}
 .gv .r{display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--line)}.gv .r:first-of-type{border-top:0}
@@ -97,7 +101,7 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 <section id="setup" hidden>
   <h2 id="lTitle" style="font:800 26px/1.1 'Barlow Condensed',sans-serif;margin:16px 0 4px">Belépés</h2>
   <p class="hint" id="lHint"></p>
-  <form id="loginForm"><label for="sPass">Jelszó</label><input id="sPass" type="password" autocomplete="current-password">
+  <form id="loginForm"><label for="sUser">Felhasználónév</label><input id="sUser" autocomplete="username" autocapitalize="none" spellcheck="false"><label for="sPass">Jelszó</label><input id="sPass" type="password" autocomplete="current-password">
   <div class="act"><button class="pri" id="sSave" type="submit">Belépés</button></div></form>
   <p class="hint" id="sMsg" role="status"></p>
 </section>
@@ -112,7 +116,8 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 <p id="status" role="status"></p>
 <div class="lh"><h2 id="cnt">Termékek</h2><input id="q" type="search" placeholder="Keresés"></div>
 <div id="items"></div>
-<div class="tools"><button id="refresh" type="button">Frissítés</button><button id="settings" type="button">Kilépés</button></div>
+<div class="tools"><button id="refresh" type="button">Frissítés</button><button id="usersBtn" type="button" hidden>Felhasználók</button><button id="pwBtn" type="button">Jelszó módosítása</button><button id="settings" type="button">Kilépés</button></div>
+<p class="hint" id="whoami" style="margin:-28px 0 40px"></p>
 </main>
 </div>
 
@@ -137,6 +142,21 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 
 <div class="ov" id="detOv"><div class="sheet" id="det"></div></div>
 <input id="prodPhoto" type="file" accept="image/*" capture="environment" hidden>
+<div class="ov" id="usersOv"><div class="sheet">
+  <h3>Felhasználók</h3><p class="hint">Mindenki a közös listába rögzít. Az admin kezelheti a felhasználókat és törölhet terméket.</p>
+  <div id="uList" style="margin-top:12px"></div>
+  <form id="uAdd" class="gv" autocomplete="off"><h4>Új felhasználó</h4>
+    <label for="uName">Felhasználónév</label><input id="uName" autocapitalize="none" spellcheck="false" placeholder="pl. Anna">
+    <label for="uPass">Kezdő jelszó (min. 6 karakter)</label><div class="row"><input id="uPass" autocomplete="new-password"><button type="button" id="uGen">Generál</button></div>
+    <label><input type="checkbox" id="uAdmin" style="width:auto;min-height:0;margin-right:8px">Admin jog</label>
+    <div class="act"><button class="pri" type="submit">Felhasználó létrehozása</button></div><p class="hint" id="uMsg" role="status"></p></form>
+  <div class="act"><button type="button" data-close>Bezár</button></div>
+</div></div>
+<div class="ov" id="pwOv"><form class="sheet" id="pwForm"><h3>Jelszó módosítása</h3>
+  <label for="pwOld">Jelenlegi jelszó</label><input id="pwOld" type="password" autocomplete="current-password">
+  <label for="pwNew">Új jelszó (min. 6 karakter)</label><input id="pwNew" type="password" autocomplete="new-password">
+  <p class="hint" id="pwMsg" role="status"></p>
+  <div class="act"><button type="button" data-close>Mégse</button><button class="pri" type="submit">Mentés</button></div></form></div>
 <div id="toast" role="status"><span id="tMsg"></span><button id="tUndo" type="button">Visszavonás</button></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" defer></script>
@@ -180,7 +200,7 @@ const clone=o=>JSON.parse(JSON.stringify(o));
 function apply(st,op){
   const c=String(op.code||(op.item&&op.item.code)||'');
   if(op.action==='price'||op.action==='product'){const it=st[c]||(st[c]={code:c,name:'',img:'',entries:[]});if(op.name)it.name=op.name;if(op.img)it.img=op.img;
-    if(op.action==='price'&&!it.entries.some(x=>x.t===op.t))it.entries.push({p:op.p,s:op.s,d:op.d,t:op.t})}
+    if(op.action==='price'&&!it.entries.some(x=>x.t===op.t))it.entries.push({p:op.p,s:op.s,d:op.d,t:op.t,u:me?me.name:''})}
   else if(op.action==='delPrice'){const it=st[c];if(it)it.entries=it.entries.filter(x=>x.t!==op.t)}
   else if(op.action==='delProduct')delete st[c];
   else if(op.action==='restore')st[c]=clone(op.item);
@@ -199,6 +219,7 @@ async function flush(){
       if(r.status===401){flushing=false;showLogin();return}
       const j=await r.json();
       if(j.error&&r.status>=500)throw 0;
+      if(r.status===403)toast('Ehhez nincs jogosultságod.',null);
       outbox.shift();ls.set('arfOutbox',outbox);syncLabel();
     }
     await pull();
@@ -209,30 +230,70 @@ async function pull(){
   const r=await fetch(API+'?a=all',{headers:H()});
   if(r.status===401){showLogin();return}
   const j=await r.json();if(j.error)throw new Error(j.error);
+  if(j.me){me=j.me;ls.set('arfMe',me);showMe()}
   server={};(j.items||[]).forEach(it=>{server[it.code]=it});ls.set('arfServer',server);rebuild();syncLabel();
 }
 window.addEventListener('online',flush);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)flush()});
 
 // ---------- belépés ----------
-let firstRun=false;
+let firstRun=false,me=ls.get('arfMe',null);
+const isAdmin=()=>me&&me.role==='admin';
+function showMe(){$('#usersBtn').hidden=!isAdmin();$('#whoami').textContent=me?`Belépve: ${me.name}${isAdmin()?' (admin)':''}`:''}
 async function showLogin(){
-  tok=null;ls.set('arfTok',null);$('#setup').hidden=false;$('#app').hidden=true;setSync('','Nincs belépve');
+  tok=null;me=null;ls.set('arfTok',null);ls.set('arfMe',null);closeAll();$('#setup').hidden=false;$('#app').hidden=true;setSync('','Nincs belépve');
   try{const j=await (await fetch(API+'?a=status')).json();firstRun=!!j.setup}catch{}
-  $('#lTitle').textContent=firstRun?'Első indítás: válassz jelszót':'Belépés';
-  $('#lHint').textContent=firstRun?'Ezzel a jelszóval lépsz majd be minden eszközödön (legalább 6 karakter).':'Add meg az Árfigyelő jelszavát.';
-  $('#sSave').textContent=firstRun?'Jelszó beállítása':'Belépés';
-  setTimeout(()=>$('#sPass').focus(),50);
+  $('#lTitle').textContent=firstRun?'Első indítás: admin fiók létrehozása':'Belépés';
+  $('#lHint').textContent=firstRun?'Ezzel a fiókkal tudsz majd további felhasználókat létrehozni (jelszó: legalább 6 karakter).':'Add meg a felhasználóneved és a jelszavad.';
+  $('#sSave').textContent=firstRun?'Admin fiók létrehozása':'Belépés';
+  setTimeout(()=>$('#sUser').focus(),50);
 }
+const ERR={rovid:'A jelszó legalább 6 karakter legyen.',nev:'A név 2–40 karakter: betű, szám, szóköz, pont, kötőjel.',foglalt:'Ez a név már foglalt.',jelszo:'Hibás felhasználónév vagy jelszó.',utolso_admin:'Az utolsó admint nem lehet elvenni.',sajat:'Saját magadat nem tilthatod le és nem törölheted.',jogosultsag:'Ehhez nincs jogosultságod.'};
 $('#loginForm').addEventListener('submit',async e=>{
-  e.preventDefault();const pw=$('#sPass').value;if(!pw)return;$('#sMsg').textContent='…';
-  try{const r=await fetch(API,{method:'POST',body:JSON.stringify({a:firstRun?'setup':'login',password:pw})});const j=await r.json();
-    if(!j.token){$('#sMsg').textContent=j.error==='rovid'?'Legalább 6 karakter legyen.':'Hibás jelszó.';return}
-    tok=j.token;ls.set('arfTok',tok);$('#sPass').value='';$('#sMsg').textContent='';$('#setup').hidden=true;$('#app').hidden=false;rebuild();flush();
+  e.preventDefault();const user=$('#sUser').value.trim(),pw=$('#sPass').value;if(!user||!pw)return;$('#sMsg').textContent='…';
+  try{const r=await fetch(API,{method:'POST',body:JSON.stringify({a:firstRun?'setup':'login',user,password:pw})});const j=await r.json();
+    if(!j.token){$('#sMsg').textContent=ERR[j.error]||'Nem sikerült.';return}
+    tok=j.token;me=j.me;ls.set('arfTok',tok);ls.set('arfMe',me);showMe();$('#sPass').value='';$('#sMsg').textContent='';$('#setup').hidden=true;$('#app').hidden=false;rebuild();flush();
   }catch{$('#sMsg').textContent='Nem érem el a szervert.'}
 });
-$('#settings').onclick=()=>{if(confirmOut())showLogin()};
+$('#settings').onclick=async()=>{if(!confirmOut())return;try{await fetch(API,{method:'POST',headers:H(),body:JSON.stringify({a:'logout'})})}catch{}outbox=[];ls.set('arfOutbox',outbox);showLogin()};
 function confirmOut(){return outbox.length===0||window.confirm('Van még el nem küldött mentés. Biztosan kilépsz?')}
+async function api(body){const r=await fetch(API,{method:'POST',headers:H(),body:JSON.stringify(body)});if(r.status===401){showLogin();throw 0}return r.json()}
+
+// ---------- jelszó módosítása ----------
+$('#pwBtn').onclick=()=>{closeAll();$('#pwOld').value='';$('#pwNew').value='';$('#pwMsg').textContent='';$('#pwOv').classList.add('on');setTimeout(()=>$('#pwOld').focus(),60)};
+$('#pwForm').addEventListener('submit',async e=>{e.preventDefault();$('#pwMsg').textContent='…';
+  try{const j=await api({a:'passwd',old:$('#pwOld').value,new:$('#pwNew').value});
+    if(j.ok){closeAll();toast('Jelszó módosítva.',null)}else $('#pwMsg').textContent=j.error==='jelszo'?'A jelenlegi jelszó nem jó.':(ERR[j.error]||'Nem sikerült.')}catch{$('#pwMsg').textContent='Nem érem el a szervert.'}});
+
+// ---------- felhasználók (admin) ----------
+const genPw=()=>{const c='abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';const a=new Uint32Array(10);crypto.getRandomValues(a);a.forEach(x=>s+=c[x%c.length]);return s};
+const fdt=t=>t?new Date(t*1000).toLocaleDateString('hu-HU'):'még nem';
+async function loadUsers(){
+  $('#uList').innerHTML='<p class="hint">Betöltés…</p>';
+  try{const r=await fetch(API+'?a=users',{headers:H()});if(r.status===401){showLogin();return}const j=await r.json();
+    if(!j.users){$('#uList').innerHTML='<p class="hint">'+esc(ERR[j.error]||'Nem sikerült.')+'</p>';return}
+    $('#uList').innerHTML=j.users.map(u=>`<div class="ur${u.active?'':' off'}" data-id="${u.id}">
+      <div><b>${esc(u.name)}</b>${u.role==='admin'?'<span class="tagr">ADMIN</span>':''}${u.active?'':' <span class="hint">(letiltva)</span>'}${u.id===j.me?' <span class="hint">– te</span>':''}
+      <p class="hint">${u.n} rögzített ár · utolsó belépés: ${esc(fdt(u.last_login))}</p></div>
+      <div class="btns"><button type="button" data-act="pw">Új jelszó</button><button type="button" data-act="role">${u.role==='admin'?'Admin jog elvétele':'Admin jog'}</button>${u.id===j.me?'':`<button type="button" data-act="active">${u.active?'Letiltás':'Engedélyezés'}</button><button type="button" class="danger" data-act="del">Törlés</button>`}</div></div>`).join('');
+    $('#uList').dataset.users=JSON.stringify(j.users);
+  }catch{$('#uList').innerHTML='<p class="hint">Nem érem el a szervert.</p>'}
+}
+$('#usersBtn').onclick=()=>{closeAll();$('#uName').value='';$('#uPass').value=genPw();$('#uAdmin').checked=false;$('#uMsg').textContent='';$('#usersOv').classList.add('on');loadUsers()};
+$('#uGen').onclick=()=>{$('#uPass').value=genPw()};
+$('#uAdd').addEventListener('submit',async e=>{e.preventDefault();const name=$('#uName').value.trim(),password=$('#uPass').value;if(!name)return;$('#uMsg').textContent='…';
+  try{const j=await api({a:'userAdd',name,password,role:$('#uAdmin').checked?'admin':'user'});
+    if(j.ok){$('#uMsg').textContent=`Kész. Add meg neki: felhasználónév „${name}”, jelszó „${password}”, cím: ${location.host}`;$('#uName').value='';$('#uPass').value=genPw();loadUsers()}
+    else $('#uMsg').textContent=ERR[j.error]||'Nem sikerült.'}catch{$('#uMsg').textContent='Nem érem el a szervert.'}});
+$('#uList').addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const row=b.closest('[data-id]');const id=Number(row.dataset.id);
+  const u=JSON.parse($('#uList').dataset.users||'[]').find(x=>x.id===id);if(!u)return;let body=null,msg='';
+  if(b.dataset.act==='pw'){const p=genPw();body={a:'userUpdate',id,password:p};msg=`${u.name} új jelszava: ${p}`}
+  if(b.dataset.act==='role')body={a:'userUpdate',id,role:u.role==='admin'?'user':'admin'};
+  if(b.dataset.act==='active')body={a:'userUpdate',id,active:!u.active};
+  if(b.dataset.act==='del'){if(!window.confirm(`Törlöd ${u.name} fiókját? Az általa rögzített árak megmaradnak.`))return;body={a:'userDelete',id}}
+  try{const j=await api(body);if(j.ok){if(msg){$('#uMsg').textContent=msg}else toast('Mentve.',null);loadUsers()}else toast(ERR[j.error]||'Nem sikerült.',null)}catch{}
+});
 $('#refresh').onclick=()=>{setSync('wait','Frissítés…');flush()};
 
 // ---------- list ----------
@@ -349,9 +410,9 @@ function openDet(k){
   <div><small>Legolcsóbb</small><span class="num dn">${esc(ft(s.min.p))}</span><small>${badge(s.min.s)}</small></div>
   <div><small>Átlag</small><span class="num">${esc(ft(Math.round(avg)))}</span></div></div>
   ${n>1?`<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polyline fill="none" stroke="currentColor" stroke-width="2.5" vector-effect="non-scaling-stroke" points="${pts.map(p=>p.join(',')).join(' ')}"/>${pts.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="#ffd400" stroke="currentColor" vector-effect="non-scaling-stroke"/>`).join('')}</svg>`:''}
-  <ul class="hist">${s.e.slice().reverse().map((x,i,a)=>{const pv=a[i+1];return`<li><span>${badge(x.s)} ${esc(dTxt(x.d))}<br>${chgHtml(pv?(x.p-pv.p)/pv.p*100:null)}</span><span class="num">${esc(ft(x.p))}</span><button type="button" data-del="${Number(x.t)}" aria-label="Törlés">✕</button></li>`}).join('')}</ul>
+  <ul class="hist">${s.e.slice().reverse().map((x,i,a)=>{const pv=a[i+1];return`<li><span>${badge(x.s)} ${esc(dTxt(x.d))}${x.u?` <span class="who">· ${esc(x.u)}</span>`:''}<br>${chgHtml(pv?(x.p-pv.p)/pv.p*100:null)}</span><span class="num">${esc(ft(x.p))}</span>${isAdmin()||!x.u||(me&&x.u===me.name)?`<button type="button" data-del="${Number(x.t)}" aria-label="Törlés">✕</button>`:'<span></span>'}</li>`}).join('')}</ul>
   <div class="act"><button type="button" data-close>Bezár</button><button class="pri" type="button" id="dAdd">Új ár</button></div>
-  <div class="act"><button type="button" id="dPhoto">${im?'Fotó cseréje':'Fotó hozzáadása'}</button><button type="button" class="danger" id="dDel">Termék törlése</button></div>`;
+  <div class="act"><button type="button" id="dPhoto">${im?'Fotó cseréje':'Fotó hozzáadása'}</button>${isAdmin()?'<button type="button" class="danger" id="dDel">Termék törlése</button>':''}</div>`;
   gvhLookup(it.code).then(g=>{const box=$('#dGvh');if(!g||!box||!$('#detOv').classList.contains('on'))return;box.innerHTML=gvhHtml(g,s.last.p);
     if(!it.name&&g.name)$('#dName').value=g.name;
     if(!safeImg(it.img)&&safeImg(g.imageUrl))send({action:'product',code:it.code,img:g.imageUrl});
@@ -359,7 +420,7 @@ function openDet(k){
   $('#dName').onchange=()=>{const v=$('#dName').value.trim();if(v&&v!==it.name){send({action:'product',code:it.code,name:v});toast('Név mentve.',null)}};
   $('#dAdd').onclick=()=>openForm(it.code,null);
   $('#dPhoto').onclick=()=>{photoFor=it.code;$('#prodPhoto').click()};
-  $('#dDel').onclick=()=>{const b=clone(it);send({action:'delProduct',code:it.code});closeAll();toast('Termék törölve.',()=>send({action:'restore',code:b.code,item:b}))};
+  if($('#dDel'))$('#dDel').onclick=()=>{const b=clone(it);send({action:'delProduct',code:it.code});closeAll();toast('Termék törölve.',()=>send({action:'restore',code:b.code,item:b}))};
   $('#det').querySelectorAll('[data-del]').forEach(btn=>btn.onclick=()=>{const t=Number(btn.dataset.del);const x=it.entries.find(e=>e.t===t);
     send({action:'delPrice',code:it.code,t});toast('Bejegyzés törölve.',()=>send({action:'price',code:it.code,p:x.p,s:x.s,d:x.d,t:x.t}));
     if(items[it.code]&&items[it.code].entries.length)openDet(it.code);else closeAll()});
@@ -378,7 +439,7 @@ let tT;
 function toast(m,u){undoFn=u;$('#tMsg').textContent=m;$('#tUndo').hidden=!u;$('#toast').classList.add('on');clearTimeout(tT);tT=setTimeout(()=>$('#toast').classList.remove('on'),u?6000:2500)}
 $('#tUndo').onclick=()=>{if(undoFn)undoFn();undoFn=null;$('#toast').classList.remove('on')};
 
-if(!tok)showLogin();else{$('#app').hidden=false;rebuild();syncLabel();flush()}
+if(!tok)showLogin();else{$('#app').hidden=false;showMe();rebuild();syncLabel();flush()}
 }
 </script>
 </body>
