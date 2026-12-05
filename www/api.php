@@ -108,6 +108,15 @@ function parseReceipt(string $txt): array {
   }
   return ['store' => $store, 'date' => $date, 'items' => $items, 'lines' => count($lines)];
 }
+function rcTokens(string $s): array { $o = []; foreach (preg_split('/[^A-Z0-9]+/', noAcc($s)) as $w) if (strlen($w) >= 3 && !ctype_digit($w)) $o[] = canonKey($w); return $o; }
+function rcGuesses(string $key, string $text, array $maps, array $pn, array $pnTok): array {   // tippek egy bizonytalan blokksorhoz
+  $sc = []; $tt = rcTokens($text);
+  foreach ($maps as $k => $c) { $v = simil($key, $k); if ($v >= 0.6) $sc[$c] = max($sc[$c] ?? 0, $v); }
+  if ($tt) foreach ($pnTok as $c => $nt) { $hit = 0; foreach ($tt as $w) foreach ($nt as $n) if (str_starts_with($n, $w) || str_starts_with($w, $n) && strlen($n) >= 4) { $hit++; break; }
+    $v = 0.85 * $hit / count($tt); if ($hit && $v >= 0.4) $sc[$c] = max($sc[$c] ?? 0, $v); }
+  arsort($sc); $o = []; foreach (array_slice($sc, 0, 3, true) as $c => $v) $o[] = ['code' => (string)$c, 'name' => $pn[$c] ?? (string)$c, 'score' => round($v, 2)];
+  return $o;
+}
 function refPrice(PDO $db, string $code): ?array {   // elfogadható ársáv: utolsó saját ár, vagy a legutóbbi GVH-árak
   $s = $db->prepare('SELECT p FROM prices WHERE code=? ORDER BY d DESC,t DESC LIMIT 1'); $s->execute([$code]); $p = $s->fetchColumn();
   $s = $db->prepare('SELECT MIN(best),MAX(COALESCE(normal,best)) FROM gvh_snap WHERE code=? AND d=(SELECT MAX(d) FROM gvh_snap WHERE code=?)'); $s->execute([$code, $code]); $g = $s->fetch(PDO::FETCH_NUM);
@@ -400,17 +409,20 @@ if ($a === 'receipt') {
   $r = parseReceipt($txt);
   $store = (string)($body['store'] ?? '') ?: $r['store'];
   $maps = []; $s = $db->prepare('SELECT key,code FROM receipt_map WHERE store=?'); $s->execute([$store]); foreach ($s->fetchAll() as $x) $maps[$x['key']] = $x['code'];
-  $pn = []; foreach ($db->query('SELECT code,name FROM products') as $x) $pn[$x['code']] = $x['name'];
+  $pn = []; $pnTok = []; foreach ($db->query('SELECT code,name FROM products') as $x) { $pn[$x['code']] = $x['name']; if ($x['name']) $pnTok[$x['code']] = rcTokens($x['name']); }
   foreach ($r['items'] as &$it) {
-    $it['code'] = null; $it['status'] = 'new'; $it['why'] = '';
-    if (strlen($it['key']) < 4) continue;
+    $it['code'] = null; $it['status'] = 'new'; $it['why'] = ''; $it['guess'] = [];
+    $junk = preg_match_all('/[^\p{L}\p{N}\s.,%\/-]/u', $it['text']);
+    if (strlen($it['key']) < 4) { $it['why'] = 'alig olvasható sor'; continue; }
     $bestK = null; $bestS = 0; foreach ($maps as $k => $c) { $sc = $it['key'] === $k ? 1 : simil($it['key'], $k); if ($sc > $bestS) { $bestS = $sc; $bestK = $k; } }
-    if ($bestK === null || $bestS < 0.88) continue;
+    if ($bestK === null || $bestS < 0.88) { $it['guess'] = rcGuesses($it['key'], $it['text'], $maps, $pn, $pnTok); $it['why'] = $junk > 1 ? 'homályosan olvasható' : ''; continue; }
     $code = $maps[$bestK]; $it['code'] = $code; $it['name'] = $pn[$code] ?? $code; $it['score'] = round($bestS, 2);
     $ref = refPrice($db, $code);
     if ($it['discount']) { $it['status'] = 'check'; $it['why'] = 'kedvezmény tartozik hozzá'; }
     elseif ($ref && ($it['unit'] < $ref[0] * 0.6 || $it['unit'] > $ref[1] * 1.6)) { $it['status'] = 'check'; $it['why'] = 'szokatlan ár (eddig ' . round($ref[0]) . '–' . round($ref[1]) . ' Ft)'; }
+    elseif ($bestS < 0.97 && $junk > 1) { $it['status'] = 'check'; $it['why'] = 'homályosan olvasható sor'; }
     else $it['status'] = 'ok';
+    if ($it['status'] === 'check') $it['guess'] = array_values(array_filter(rcGuesses($it['key'], $it['text'], $maps, $pn, $pnTok), fn($g) => $g['code'] !== $code));
   }
   unset($it);
   out(['store' => $store, 'detectedStore' => $r['store'], 'date' => $r['date'], 'items' => $r['items'], 'lines' => $r['lines']]);

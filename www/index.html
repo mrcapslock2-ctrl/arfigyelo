@@ -75,7 +75,9 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 .rcs{margin:14px 0 4px;font:700 17px/1.1 'Barlow Condensed',sans-serif;letter-spacing:.2px}
 .rcr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
 .rcr input[type=checkbox]{width:22px;height:22px;min-height:0;grid-row:span 2}.rcr .n{font-weight:600;overflow-wrap:anywhere}.rcr .t{font-size:12px;color:var(--mute);font-family:ui-monospace,monospace;overflow-wrap:anywhere}
-.rcr .num{font-size:19px;grid-row:span 2}.rcr button{min-height:34px;font-size:13px;padding:0 10px}
+.rcr .num{font-size:19px;grid-row:span 2}.rcr.q{background:color-mix(in srgb,#f5a623 9%,transparent);border-left:3px solid #e0901a;padding-left:8px;border-radius:0 8px 8px 0;margin-top:4px}
+.rcr .why{display:inline-block;font-size:12px;font-weight:600;color:#a35f00;margin-left:4px}.rcr .pin{width:84px;min-height:38px;font-size:17px;text-align:right;grid-row:span 2;padding:0 6px}
+.rcr .gs{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.rcr .gs button.g{border-style:dashed}.rcr button{min-height:34px;font-size:13px;padding:0 10px}
 .wk{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:12px 0;background:var(--card)}.wk h4{margin:0 0 6px;font:800 20px/1.1 'Barlow Condensed',sans-serif}
 .wk .row2{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid var(--line);font-size:14px}.wk .row2:first-of-type{border-top:0}
 .wk .sub{font:700 14px/1 'Barlow Condensed',sans-serif;color:var(--mute);margin:12px 0 4px;letter-spacing:.3px}
@@ -488,26 +490,38 @@ function drawRc(){
   const ok=rc.items.filter(x=>x.status==='ok'),ch=rc.items.filter(x=>x.status==='check'),nw=rc.items.filter(x=>x.status==='new');
   const opts=[...new Set([...STORES.map(x=>x[0]),rc.store].filter(Boolean))];
   const qty=x=>x.qty>1?` <span class="hint">(${fmt.format(x.qty)} db)</span>`:'';
-  const row=x=>x.code?`<div class="rcr" data-i="${x.i}"><input type="checkbox" data-sel ${x.sel?'checked':''} aria-label="Rögzítés">
-    <span class="n">${esc(x.name)}${qty(x)}</span><span class="num">${esc(ft(x.unit))}</span><span class="t">${esc(x.text)}${x.why?' – '+esc(x.why):''}</span></div>`
-   :`<div class="rcr" data-i="${x.i}"><span></span><span class="n" style="font-family:ui-monospace,monospace;font-weight:500">${esc(x.text)}${qty(x)}</span><span class="num">${esc(ft(x.unit))}</span>
-    <span style="grid-column:2/4"><button type="button" data-pair>Párosítás egy termékkel</button></span></div>`;
+  const pin=x=>`<input class="pin num" type="number" inputmode="numeric" min="1" step="1" data-price value="${x.unit}" aria-label="Ár (Ft) – javítható">`;
+  const why=x=>x.why?`<span class="why">⚠ ${esc(x.why)}</span>`:'';
+  const gs=x=>`<div class="gs">${(x.guess||[]).map(g=>`<button type="button" class="g" data-g="${esc(g.code)}">Talán: ${esc(g.name||g.code)}?</button>`).join('')}<button type="button" data-pair>${x.code?'Más termék…':'Én tudom, mi ez…'}</button></div>`;
+  const row=x=>x.status==='ok'?`<div class="rcr" data-i="${x.i}"><input type="checkbox" data-sel ${x.sel?'checked':''} aria-label="Rögzítés">
+    <span class="n">${esc(x.name)}${qty(x)}</span><span class="num">${esc(ft(x.unit))}</span><span class="t">${esc(x.text)}</span></div>`
+   :`<div class="rcr q" data-i="${x.i}">${x.code?`<input type="checkbox" data-sel ${x.sel?'checked':''} aria-label="Rögzítés">`:'<span></span>'}
+    <span class="n"${x.code?'':' style="font-family:ui-monospace,monospace;font-weight:500"'}>${esc(x.code?x.name:x.text)}${qty(x)}${why(x)}</span>${pin(x)}
+    <span class="t">${x.code?'Blokkon: „'+esc(x.text)+'”':'Nem tudom, melyik termék – ha te tudod, válaszd ki.'}</span>${gs(x)}</div>`;
   $('#rc').innerHTML=`<h3>Blokk</h3>
   <div class="grid2" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:8px">
     <label style="margin:0">Bolt<select id="rcStore" style="width:100%;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font:inherit">${opts.map(o=>`<option ${sKey(o)===sKey(rc.store)?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
     <label style="margin:0">Dátum<input type="date" id="rcDate" value="${esc(rc.date)}"></label></div>
   <p class="hint">Csak azok a sorok vannak előre kijelölve, amelyeket ebben a láncban már párosítottatok egy termékkel, és az áruk is szokásos. Semmi nem kerül mentésre a gomb megnyomása nélkül.</p>
   <div class="rcs">Biztosan azonosítva (${ok.length})</div>${ok.map(row).join('')||'<p class="hint">Még nincs – párosítsd lent a sorokat, legközelebb ezek maguktól felismerődnek.</p>'}
-  ${ch.length?`<div class="rcs">Ellenőrizendő (${ch.length})</div>${ch.map(row).join('')}`:''}
-  ${nw.length?`<div class="rcs">Nem azonosított sorok (${nw.length})</div>${nw.map(row).join('')}`:''}
+  ${ch.length?`<div class="rcs">⚠ Kérdéses – nézd át (${ch.length})</div><p class="hint">Az ár a mezőben javítható, ha rosszul olvastam.</p>${ch.map(row).join('')}`:''}
+  ${nw.length?`<div class="rcs">⚠ Nem azonosított sorok (${nw.length})</div><p class="hint">Ha tudod, mi lehet, válaszd ki – a tippjeim szaggatott keretben vannak. Amit párosítasz, legközelebb magától felismerődik.</p>${nw.map(row).join('')}`:''}
   <div class="act"><button type="button" data-close>Mégse</button><button class="pri" type="button" id="rcSave">Kijelöltek mentése (${rc.items.filter(x=>x.sel&&x.code).length})</button></div>`;
   $('#rcStore').onchange=e=>{rc.store=e.target.value;toast('Más láncnál a párosítások is mások – a blokkot érdemes újra beolvasni, ha a bolt rossz volt.',null)};
   $('#rcDate').onchange=e=>{rc.date=e.target.value||today()};
   $('#rcSave').onclick=saveRc;
 }
+const rcCount=()=>{$('#rcSave').textContent=`Kijelöltek mentése (${rc.items.filter(y=>y.sel&&y.code).length})`};
 $('#rc').addEventListener('click',e=>{const r=e.target.closest('[data-i]');if(!r)return;const x=rc.items[Number(r.dataset.i)];
-  if(e.target.matches('[data-sel]')){x.sel=e.target.checked;$('#rcSave').textContent=`Kijelöltek mentése (${rc.items.filter(y=>y.sel&&y.code).length})`;return}
+  if(e.target.matches('[data-sel]')){x.sel=e.target.checked;rcCount();return}
+  const g=e.target.closest('[data-g]');if(g){pairRc(x,g.dataset.g);return}
   if(e.target.closest('[data-pair]'))openPick(x)});
+$('#rc').addEventListener('input',e=>{if(!e.target.matches('[data-price]'))return;const x=rc.items[Number(e.target.closest('[data-i]').dataset.i)],v=Math.round(Number(e.target.value));
+  if(v>0){x.unit=v;x.edited=true;if(x.code&&!x.sel){x.sel=true;const c=e.target.closest('[data-i]').querySelector('[data-sel]');if(c)c.checked=true;rcCount()}}});
+function pairRc(x,c){if(!rc.store){toast('Előbb válaszd ki a boltot a blokk tetején.',null);return false}const it=items[c];
+  send({action:'rmap',code:c,store:rc.store,key:x.key,text:x.text});
+  rc.items.forEach(y=>{if(y.key===x.key){y.code=c;y.name=it?it.name:c;y.status=y.edited||y.status==='check'?'check':'ok';y.why=y.status==='check'?'te párosítottad – ellenőrizd az árat':'';y.guess=[];y.sel=true}});
+  drawRc();toast('Párosítva – legközelebb ez a sor magától felismerődik.',null);return true}
 function saveRc(){const done=new Set();let n=0,t=Date.now();
   rc.items.forEach(x=>{if(!x.sel||!x.code||done.has(x.code))return;done.add(x.code);send({action:'price',code:x.code,p:x.unit,s:rc.store,d:rc.date,t:t++});n++});
   closeAll();toast(n?`${n} ár rögzítve a blokkról.`:'Nem volt kijelölt sor.',null);if(rc.store)setHere(rc.store)}
@@ -518,11 +532,8 @@ function drawPick(){const q=$('#pickQ').value.trim().toLowerCase();
   $('#pickList').innerHTML=l.map(it=>`<button type="button" data-c="${esc(it.code)}">${esc(it.name||'Kód '+it.code)}</button>`).join('')||'<p class="hint">Nincs találat.</p>'}
 $('#pickQ').addEventListener('input',drawPick);
 $('#pickClose').onclick=()=>$('#pickOv').classList.remove('on');
-$('#pickList').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(!b||!pickFor)return;const c=b.dataset.c,it=items[c];
-  if(!rc.store){toast('Előbb válaszd ki a boltot a blokk tetején.',null);return}
-  send({action:'rmap',code:c,store:rc.store,key:pickFor.key,text:pickFor.text});
-  rc.items.forEach(y=>{if(y.key===pickFor.key){y.code=c;y.name=it?it.name:c;y.status='ok';y.sel=true}});
-  $('#pickOv').classList.remove('on');drawRc();toast('Párosítva – legközelebb ez a sor magától felismerődik.',null)});
+$('#pickList').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(!b||!pickFor)return;
+  if(pairRc(pickFor,b.dataset.c))$('#pickOv').classList.remove('on')});
 
 // ---------- heti összefoglaló + értesítés ----------
 let wk=null,wkAt=0;
