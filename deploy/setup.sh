@@ -17,7 +17,7 @@ rm -rf "$DEST/www.old" && mv "$DEST/www" "$DEST/www.old" && mv "$DEST/www.new" "
 chown -R 33:33 "$DEST/data"
 chmod 770 "$DEST/data"
 
-cd "$DEST" && docker compose up -d --build
+cd "$DEST" && docker compose up -d --build --force-recreate
 
 if ! grep -q "$DOMAIN" "$CADDYFILE"; then
   cp "$CADDYFILE" "$CADDYFILE.bak-$(date +%Y%m%d%H%M%S)"
