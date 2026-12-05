@@ -28,3 +28,12 @@ Admin a Felhasználók panelen a teljes adatbázist is letöltheti. Visszaállí
 
 Az app a telefonon tárolódik (service worker), gyenge térerőn is megnyílik; a mentések sorban állnak, és a kapcsolat visszatérésekor felmennek.
 A „Közeli boltok” a GVH bolt-listájából és a telefon helyadatából mutatja a legközelebbi boltokat; ha a helyadat engedélyezve van, megnyitáskor magától kiválasztja azt a boltot, amelyikben épp vagy (200 m-en belül).
+
+## Blokk beolvasása
+
+A blokkról a szöveget a szerveren futó Tesseract (magyar nyelvi csomag) olvassa ki – a kép nem megy külső szolgáltatóhoz.
+Egy blokksor csak akkor kerül előre kijelölésre, ha ugyanabban a láncban már párosították egy termékkel (betű–szám tévesztésekre érzéketlen, ≥ 88%-os egyezés), és az ár a termék szokásos sávjában van (utolsó saját ár / GVH-árak 60–160%-a). Kedvezményes sor és szokatlan ár: „ellenőrizendő”, nincs előre kijelölve. Mentés csak a felhasználó jóváhagyásával.
+
+## Heti összefoglaló
+
+Az Infláció fül tetején: a kosár heti változása a GVH-árak alapján, akciós termékek, mi drágult / lett olcsóbb. Hétfőnként web push értesítés (tartalom nélküli jelzés, VAPID-aláírással) a feliratkozott eszközökre; iPhone-on csak kezdőképernyőre tett appnál működik.

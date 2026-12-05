@@ -24,6 +24,8 @@ try {
   $cols = array_column($db->query('PRAGMA table_info(tokens)')->fetchAll(), 'name');
   if (!in_array('uid', $cols, true)) $db->exec('ALTER TABLE tokens ADD COLUMN uid INTEGER');
   $db->exec('CREATE TABLE IF NOT EXISTS gvh_snap (code TEXT NOT NULL, d TEXT NOT NULL, chain TEXT NOT NULL, best REAL NOT NULL, normal REAL, PRIMARY KEY (code,d,chain))');
+  $db->exec('CREATE TABLE IF NOT EXISTS receipt_map (store TEXT NOT NULL, key TEXT NOT NULL, code TEXT NOT NULL, text TEXT, uid INTEGER, created INTEGER, PRIMARY KEY (store,key))');
+  $db->exec('CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, uid INTEGER, created INTEGER)');
   $db->exec('CREATE TABLE IF NOT EXISTS gvh_checked (code TEXT PRIMARY KEY, d TEXT NOT NULL, found INTEGER NOT NULL)');
   $cols = array_column($db->query('PRAGMA table_info(products)')->fetchAll(), 'name');
   if (!in_array('basket', $cols, true)) $db->exec('ALTER TABLE products ADD COLUMN basket INTEGER NOT NULL DEFAULT 0');
@@ -72,10 +74,115 @@ function refreshGvh(PDO $db, string $DATA, float $maxSec): int {
   }
   return $n;
 }
+// ---------- blokk-felismerés ----------
+function noAcc(string $s): string { return strtr(mb_strtoupper($s, 'UTF-8'), ['Á'=>'A','É'=>'E','Í'=>'I','Ó'=>'O','Ö'=>'O','Ő'=>'O','Ú'=>'U','Ü'=>'U','Ű'=>'U']); }
+// betű–szám tévesztésekre érzéketlen kulcs (O/0, I/1/L, S/5, G/6, B/8, Z/2), szóközök és írásjelek nélkül
+function canonKey(string $s): string { $s = preg_replace('/[^A-Z0-9]/', '', noAcc($s)); return strtr($s, ['O'=>'0','D'=>'0','Q'=>'0','I'=>'1','L'=>'1','Z'=>'2','S'=>'5','G'=>'6','B'=>'8']); }
+function simil(string $a, string $b): float { $m = max(strlen($a), strlen($b)); if (!$m) return 0; if ($m > 255) return $a === $b ? 1 : 0; return 1 - levenshtein($a, $b) / $m; }
+const CHAINS = ['Interspar','Spar','Lidl','Aldi','Tesco','Auchan','Penny','CBA','Coop','dm','Rossmann','Müller'];
+function parseReceipt(string $txt): array {
+  $lines = array_values(array_filter(array_map('trim', preg_split('/\R/u', $txt)), fn($l) => $l !== ''));
+  $store = ''; $head = noAcc(implode(' ', array_slice($lines, 0, 10))); $all = noAcc(implode(' ', $lines));
+  foreach ([$head, $all] as $hay) { foreach (CHAINS as $c) if (preg_match('/\b' . preg_quote(noAcc($c), '/') . '\b/', $hay)) { $store = $c; break 2; } }
+  $date = ''; if (preg_match('/(20\d\d)\s*[.\-\/]\s*(\d\d)\s*[.\-\/]\s*(\d\d)/', $txt, $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1])) $date = "$m[1]-$m[2]-$m[3]";
+  $skip = '/(^\\d{4}\\s|\\bKFT\\b|\\bZRT\\b|\\bBT\\b|UTCA|\\bU\\.|\\bUT\\b|\\bTER\\b|OSSZES|OSSZEG|FIZETEND|KARTYA|KESZPENZ|VISSZAJAR|AFA|NYUGTA|ADOSZAM|KEREKIT|RESZOSSZ|TOTAL|SZEP|DIJ\b|BETETDIJ|VISSZAVALT|PENZTAR|EGYENLEG|CIB|OTP|VISA|MASTERCARD|TRANZ|ENGEDELY|DATUM|IDO\b|NAV\b|AP\s*\d)/';
+  $items = []; $pendingQty = null;
+  foreach ($lines as $l) {
+    $u = noAcc($l);
+    if (preg_match('/^(\d+(?:[.,]\d+)?)\s*[.,]?\s*[X×*]\s*(\d{1,3}(?:[ .]\d{3})*|\d+)\s*(FT)?$/u', $u, $q)) {   // "2 x 159"
+      $qty = (float)str_replace(',', '.', $q[1]); $unit = (int)preg_replace('/\D/', '', $q[2]);
+      $last = count($items) - 1;
+      if ($last >= 0 && $items[$last]['qty'] == 1 && abs($items[$last]['total'] - round($qty * $unit)) <= 1) { $items[$last]['qty'] = $qty; $items[$last]['unit'] = $unit; }
+      else $pendingQty = [$qty, $unit];
+      continue;
+    }
+    $v = preg_replace('/\s+[A-E][0OQCEG]{0,3}\s*$/i', '', $l);          // ÁFA-kód (C00, B00…) levágása
+    if (!preg_match('/^(.*?\S)\s+(-?\d{1,3}(?:[ .]\d{3})+|-?\d+)\s*(Ft)?$/iu', $v, $m)) { $pendingQty = null; continue; }
+    $name = trim($m[1]); $amt = (int)str_replace([' ', '.'], '', $m[2]);
+    if ($amt > 20000 && preg_match('/^(.*\S)[ .](\d{3})$/', $m[2], $sp)) { $name .= ' ' . $sp[1]; $amt = (int)$sp[2]; }   // "306 159": a név vége + ár
+    if ($amt < 0) { $n = count($items) - 1; if ($n >= 0) $items[$n]['discount'] = true; continue; }   // kedvezmény az előző sorra
+    if (preg_match($skip, noAcc($name)) || mb_strlen(preg_replace('/[^\p{L}]/u', '', $name)) < 3 || $amt <= 0 || $amt > 200000) { $pendingQty = null; continue; }
+    $it = ['text' => $name, 'key' => canonKey($name), 'qty' => 1, 'unit' => $amt, 'total' => $amt, 'discount' => false];
+    if ($pendingQty && abs($amt - round($pendingQty[0] * $pendingQty[1])) <= 1) { $it['qty'] = $pendingQty[0]; $it['unit'] = $pendingQty[1]; }
+    $pendingQty = null; $items[] = $it;
+  }
+  return ['store' => $store, 'date' => $date, 'items' => $items, 'lines' => count($lines)];
+}
+function refPrice(PDO $db, string $code): ?array {   // elfogadható ársáv: utolsó saját ár, vagy a legutóbbi GVH-árak
+  $s = $db->prepare('SELECT p FROM prices WHERE code=? ORDER BY d DESC,t DESC LIMIT 1'); $s->execute([$code]); $p = $s->fetchColumn();
+  $s = $db->prepare('SELECT MIN(best),MAX(COALESCE(normal,best)) FROM gvh_snap WHERE code=? AND d=(SELECT MAX(d) FROM gvh_snap WHERE code=?)'); $s->execute([$code, $code]); $g = $s->fetch(PDO::FETCH_NUM);
+  $lo = []; $hi = [];
+  if ($p !== false) { $lo[] = (float)$p; $hi[] = (float)$p; }
+  if ($g && $g[0] !== null) { $lo[] = (float)$g[0]; $hi[] = (float)$g[1]; }
+  return $lo ? [min($lo), max($hi)] : null;
+}
+
+// ---------- web push (heti összefoglaló értesítés, tartalom nélkül) ----------
+function b64u(string $s): string { return rtrim(strtr(base64_encode($s), '+/', '-_'), '='); }
+function vapidKeys(PDO $db): array {
+  $get = fn($k) => ($r = $db->query('SELECT v FROM settings WHERE k=' . $db->quote($k))->fetchColumn()) === false ? null : $r;
+  if (!$get('vapid_priv')) {
+    $k = openssl_pkey_new(['curve_name' => 'prime256v1', 'private_key_type' => OPENSSL_KEYTYPE_EC]);
+    openssl_pkey_export($k, $pem); $d = openssl_pkey_get_details($k)['ec'];
+    $pub = "\x04" . str_pad($d['x'], 32, "\0", STR_PAD_LEFT) . str_pad($d['y'], 32, "\0", STR_PAD_LEFT);
+    $db->prepare('INSERT OR REPLACE INTO settings VALUES ("vapid_priv",?),("vapid_pub",?)')->execute([$pem, b64u($pub)]);
+  }
+  return [$get('vapid_priv'), $get('vapid_pub')];
+}
+function derToRaw(string $der): string {   // ECDSA DER aláírás -> 64 bájtos r||s
+  $o = 2; if (ord($der[1]) & 0x80) $o += ord($der[1]) & 0x7f; $out = '';
+  for ($i = 0; $i < 2; $i++) { $len = ord($der[$o + 1]); $v = substr($der, $o + 2, $len); $o += 2 + $len; $out .= str_pad(ltrim($v, "\0"), 32, "\0", STR_PAD_LEFT); }
+  return $out;
+}
+function sendPush(PDO $db, string $endpoint): int {
+  [$pem, $pub] = vapidKeys($db); $p = parse_url($endpoint); if (empty($p['host'])) return 0;
+  $hdr = b64u('{"typ":"JWT","alg":"ES256"}');
+  $cl = b64u(json_encode(['aud' => $p['scheme'] . '://' . $p['host'], 'exp' => time() + 43200, 'sub' => 'mailto:arfigyelo@mpszotar.hu']));
+  openssl_sign("$hdr.$cl", $sig, openssl_pkey_get_private($pem), OPENSSL_ALGO_SHA256);
+  $jwt = "$hdr.$cl." . b64u(derToRaw($sig));
+  $ch = curl_init($endpoint);
+  curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => '', CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10,
+    CURLOPT_HTTPHEADER => ['TTL: 86400', 'Urgency: normal', 'Content-Length: 0', "Authorization: vapid t=$jwt, k=$pub"]]);
+  curl_exec($ch); $st = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+  if ($st === 404 || $st === 410) $db->prepare('DELETE FROM push_subs WHERE endpoint=?')->execute([$endpoint]);
+  return $st;
+}
+function pushAll(PDO $db): int { $n = 0; foreach ($db->query('SELECT endpoint FROM push_subs')->fetchAll(PDO::FETCH_COLUMN) as $e) if (sendPush($db, $e) < 300) $n++; return $n; }
+
+// ---------- heti összefoglaló ----------
+function weekly(PDO $db): array {
+  $codes = $db->query('SELECT code FROM products WHERE basket=1')->fetchAll(PDO::FETCH_COLUMN);
+  $marked = (bool)$codes; if (!$codes) $codes = $db->query('SELECT code FROM products')->fetchAll(PDO::FETCH_COLUMN);
+  $names = []; foreach ($db->query('SELECT code,name FROM products') as $r) $names[$r['code']] = $r['name'];
+  $snap = $db->prepare('SELECT chain,best,normal FROM gvh_snap WHERE code=? AND d=?');
+  $sumN = 0; $sumR = 0; $rows = []; $deals = []; $days = null;
+  foreach ($codes as $c) {
+    $s = $db->prepare('SELECT MAX(d) FROM gvh_snap WHERE code=?'); $s->execute([$c]); $dl = $s->fetchColumn(); if (!$dl) continue;
+    $s = $db->prepare('SELECT MAX(d) FROM gvh_snap WHERE code=? AND d<=?'); $s->execute([$c, date('Y-m-d', strtotime("$dl -7 days"))]); $dr = $s->fetchColumn();
+    if (!$dr) { $s = $db->prepare('SELECT MIN(d) FROM gvh_snap WHERE code=?'); $s->execute([$c]); $dr = $s->fetchColumn(); }
+    $snap->execute([$c, $dl]); $now = $snap->fetchAll(); $snap->execute([$c, $dr]); $ref = $snap->fetchAll();
+    if (!$now) continue;
+    $avg = fn($a) => array_sum(array_column($a, 'best')) / count($a);
+    $best = array_reduce($now, fn($m, $x) => $m === null || $x['best'] < $m['best'] ? $x : $m);
+    if ($best['normal'] && $best['best'] < $best['normal'] * 0.97) $deals[] = ['code' => $c, 'name' => $names[$c] ?? $c, 'chain' => $best['chain'], 'price' => (float)$best['best'], 'normal' => (float)$best['normal']];
+    if ($ref && $dr < $dl) { $a = $avg($now); $b = $avg($ref); $sumN += $a; $sumR += $b; $rows[] = ['code' => $c, 'name' => $names[$c] ?? $c, 'chg' => round(($a / $b - 1) * 100, 1), 'now' => round($a), 'cheapest' => $best['chain'], 'min' => (float)$best['best']];
+      $dd = (strtotime($dl) - strtotime($dr)) / 86400; $days = $days === null ? $dd : max($days, $dd); }
+  }
+  usort($rows, fn($a, $b) => $b['chg'] <=> $a['chg']);
+  usort($deals, fn($a, $b) => ($a['price'] / $a['normal']) <=> ($b['price'] / $b['normal']));
+  $s = $db->query("SELECT COUNT(*) n, COUNT(DISTINCT uid) u FROM prices WHERE d >= date('now','-7 day')")->fetch();
+  return ['basketChg' => $sumR > 0 ? round(($sumN / $sumR - 1) * 100, 1) : null, 'days' => $days, 'marked' => $marked,
+    'up' => array_values(array_filter($rows, fn($r) => $r['chg'] >= 1)), 'down' => array_values(array_reverse(array_filter($rows, fn($r) => $r['chg'] <= -1))),
+    'deals' => array_slice($deals, 0, 10), 'records' => (int)$s['n'], 'recorders' => (int)$s['u']];
+}
+
 // napi feladat a szerver időzítőjéből: docker exec arfigyelo-web-1 php /var/www/html/api.php daily
 if (PHP_SAPI === 'cli') {
   $n = refreshGvh($db, $DATA, 1800); $b = doBackup($db, $DATA);
-  echo date('c'), " GVH frissítve: $n termék; mentés: ", $b ?: 'HIBA', "\n"; exit;
+  $pushed = '';
+  $wk = date('o-W'); $sent = $db->query('SELECT v FROM settings WHERE k="weekly_sent"')->fetchColumn();
+  if (date('N') === '1' && $sent !== $wk) { $pushed = '; heti értesítés: ' . pushAll($db) . ' eszköz'; $db->prepare('INSERT OR REPLACE INTO settings VALUES ("weekly_sent",?)')->execute([$wk]); }
+  echo date('c'), " GVH frissítve: $n termék; mentés: ", $b ?: 'HIBA', $pushed, "\n"; exit;
 }
 
 $a = $_GET['a'] ?? '';
@@ -272,6 +379,43 @@ if ($a === 'gvhall') {
   out(['series' => (object)$o]);
 }
 
+// blokk beolvasása: szövegfelismerés a szerveren, csak a biztosan azonosítható sorok kerülnek előre kijelölésre
+if ($a === 'receipt') {
+  $img = (string)($body['img'] ?? '');
+  if (!preg_match('#^data:image/(jpeg|png|webp);base64,#', $img, $mm)) out(['error' => 'kep'], 400);
+  $bin = base64_decode(substr($img, strpos($img, ',') + 1), true); if (!$bin || strlen($bin) > 8000000) out(['error' => 'kep'], 400);
+  $tmp = tempnam(sys_get_temp_dir(), 'blokk'); file_put_contents($tmp, $bin);
+  $txt = (string)shell_exec('timeout 60 tesseract ' . escapeshellarg($tmp) . ' stdout -l hun --oem 1 --psm 6 2>/dev/null'); @unlink($tmp);
+  if (trim($txt) === '') out(['error' => 'ocr'], 422);
+  $r = parseReceipt($txt);
+  $store = (string)($body['store'] ?? '') ?: $r['store'];
+  $maps = []; $s = $db->prepare('SELECT key,code FROM receipt_map WHERE store=?'); $s->execute([$store]); foreach ($s->fetchAll() as $x) $maps[$x['key']] = $x['code'];
+  $pn = []; foreach ($db->query('SELECT code,name FROM products') as $x) $pn[$x['code']] = $x['name'];
+  foreach ($r['items'] as &$it) {
+    $it['code'] = null; $it['status'] = 'new'; $it['why'] = '';
+    if (strlen($it['key']) < 4) continue;
+    $bestK = null; $bestS = 0; foreach ($maps as $k => $c) { $sc = $it['key'] === $k ? 1 : simil($it['key'], $k); if ($sc > $bestS) { $bestS = $sc; $bestK = $k; } }
+    if ($bestK === null || $bestS < 0.88) continue;
+    $code = $maps[$bestK]; $it['code'] = $code; $it['name'] = $pn[$code] ?? $code; $it['score'] = round($bestS, 2);
+    $ref = refPrice($db, $code);
+    if ($it['discount']) { $it['status'] = 'check'; $it['why'] = 'kedvezmény tartozik hozzá'; }
+    elseif ($ref && ($it['unit'] < $ref[0] * 0.6 || $it['unit'] > $ref[1] * 1.6)) { $it['status'] = 'check'; $it['why'] = 'szokatlan ár (eddig ' . round($ref[0]) . '–' . round($ref[1]) . ' Ft)'; }
+    else $it['status'] = 'ok';
+  }
+  unset($it);
+  out(['store' => $store, 'detectedStore' => $r['store'], 'date' => $r['date'], 'items' => $r['items'], 'lines' => $r['lines']]);
+}
+
+if ($a === 'weekly') out(weekly($db));
+if ($a === 'vapid') out(['key' => vapidKeys($db)[1]]);
+if ($a === 'pushSub') {
+  $e = (string)($body['endpoint'] ?? '');
+  if (!preg_match('#^https://[\w.-]+/#', $e) || strlen($e) > 1000) out(['error' => 'endpoint'], 400);
+  $db->prepare('INSERT OR REPLACE INTO push_subs (endpoint,uid,created) VALUES (?,?,?)')->execute([$e, $uid, time()]); out(['ok' => true]);
+}
+if ($a === 'pushUnsub') { $db->prepare('DELETE FROM push_subs WHERE endpoint=? AND uid=?')->execute([(string)($body['endpoint'] ?? ''), $uid]); out(['ok' => true]); }
+if ($a === 'pushTest') { $s = $db->prepare('SELECT endpoint FROM push_subs WHERE uid=?'); $s->execute([$uid]); $r = []; foreach ($s->fetchAll(PDO::FETCH_COLUMN) as $e) $r[] = sendPush($db, $e); out(['sent' => $r]); }
+
 // export Excelhez (CSV, pontosvessző, UTF-8 BOM)
 if ($a === 'export') {
   $kind = $_GET['kind'] ?? 'prices';
@@ -316,6 +460,10 @@ switch ($a) {
   case 'delProduct':
     if (!$isAdmin) { $db->rollBack(); out(['error' => 'jogosultsag'], 403); }
     $db->prepare('DELETE FROM prices WHERE code=?')->execute([$code]); $db->prepare('DELETE FROM products WHERE code=?')->execute([$code]); break;
+  case 'rmap':
+    $st = mb_substr(trim((string)($body['store'] ?? '')), 0, 60); $k = (string)($body['key'] ?? '');
+    if ($st === '' || !preg_match('/^[A-Z0-9]{4,200}$/', $k)) { $db->rollBack(); out(['error' => 'parositas'], 400); }
+    $db->prepare('INSERT OR REPLACE INTO receipt_map (store,key,code,text,uid,created) VALUES (?,?,?,?,?,?)')->execute([$st, $k, $code, mb_substr((string)($body['text'] ?? ''), 0, 200), $uid, time()]); break;
   case 'restore': $it = $body['item'] ?? []; $up($code, $it['name'] ?? '', $it['img'] ?? ''); foreach ($it['entries'] ?? [] as $x) $addPrice($code, $x, $uid); break;
   default: $db->rollBack(); out(['error' => 'muvelet'], 400);
 }

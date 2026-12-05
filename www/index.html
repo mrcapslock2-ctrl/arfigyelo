@@ -71,6 +71,15 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 .hist li{display:grid;grid-template-columns:minmax(0,1fr) auto 44px;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
 .hist .num{font-size:22px}.hist button{padding:0;min-height:40px;font-size:18px;background:none;border:0;color:var(--mute)}
 .danger{color:var(--up)}
+.rcb{width:100%;margin:2px 0 0;min-height:48px}.rcb small{font-weight:400;color:var(--mute)}
+.rcs{margin:14px 0 4px;font:700 17px/1.1 'Barlow Condensed',sans-serif;letter-spacing:.2px}
+.rcr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.rcr input[type=checkbox]{width:22px;height:22px;min-height:0;grid-row:span 2}.rcr .n{font-weight:600;overflow-wrap:anywhere}.rcr .t{font-size:12px;color:var(--mute);font-family:ui-monospace,monospace;overflow-wrap:anywhere}
+.rcr .num{font-size:19px;grid-row:span 2}.rcr button{min-height:34px;font-size:13px;padding:0 10px}
+.wk{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:12px 0;background:var(--card)}.wk h4{margin:0 0 6px;font:800 20px/1.1 'Barlow Condensed',sans-serif}
+.wk .row2{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid var(--line);font-size:14px}.wk .row2:first-of-type{border-top:0}
+.wk .sub{font:700 14px/1 'Barlow Condensed',sans-serif;color:var(--mute);margin:12px 0 4px;letter-spacing:.3px}
+#pickList button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;font-weight:500}
 .nearb{min-height:32px;font-size:13px;padding:0 10px;margin-left:6px;border-radius:999px}
 #nearList{margin:4px 0 8px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
 #nearList button{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;font-weight:400;padding:8px 12px;min-height:48px}
@@ -132,6 +141,8 @@ table.it td{padding:8px 4px;border-bottom:1px solid var(--line);vertical-align:m
   <b>Beolvasás</b><span>Tartsd a kamerát a vonalkódra – magától felismeri.</span>
   <svg viewBox="0 0 150 70" aria-hidden="true"><g fill="#141414" id="bars"></g></svg>
 </button>
+<button type="button" id="rcBtn" class="rcb">Blokk beolvasása <small>– több ár egyszerre</small></button>
+<input id="rcIn" type="file" accept="image/*" capture="environment" hidden>
 <p id="status" role="status"></p>
 <div class="tabs" role="tablist"><button type="button" role="tab" data-v="list" aria-selected="true">Termékek</button><button type="button" role="tab" data-v="hist" aria-selected="false">Történet</button><button type="button" role="tab" data-v="infl" aria-selected="false">Infláció</button></div>
 <div class="lh"><h2 id="cnt">Termékek</h2><input id="q" type="search" placeholder="Keresés"></div>
@@ -152,7 +163,7 @@ table.it td{padding:8px 4px;border-bottom:1px solid var(--line);vertical-align:m
   <p class="hint" id="fWhere"></p>
   <a class="gvh" id="fGvh" target="_blank" rel="noopener" hidden>Mai árak a GVH Árfigyelőn ↗</a>
   <div class="act"><button type="button" data-close>Mégse</button><button type="submit">Mentés</button></div>
-  <div class="act" style="margin-top:8px"><button class="pri" type="button" id="saveNext">Mentés és következő</button></div>
+  <div class="act" style="margin-top:8px"><button type="button" id="fHist" hidden>Előzmények</button><button class="pri" type="button" id="saveNext">Mentés és következő</button></div>
 </form></div>
 
 <div class="ov" id="codeOv"><form class="sheet" id="codeForm">
@@ -161,6 +172,11 @@ table.it td{padding:8px 4px;border-bottom:1px solid var(--line);vertical-align:m
 </form></div>
 
 <div class="ov" id="detOv"><div class="sheet" id="det"></div></div>
+<div class="ov" id="rcOv"><div class="sheet" id="rc"></div></div>
+<div class="ov" id="pickOv"><div class="sheet"><h3>Melyik termék ez?</h3><p class="hint" id="pickLine"></p>
+  <input id="pickQ" type="search" placeholder="Keresés a termékek között" style="margin-top:10px"><div id="pickList" style="margin-top:8px;max-height:50vh;overflow:auto"></div>
+  <p class="hint">Ha a termék még nincs a listában, előbb olvasd be egyszer a vonalkódját – utána itt párosítható.</p>
+  <div class="act"><button type="button" id="pickClose">Mégse</button></div></div></div>
 <input id="prodPhoto" type="file" accept="image/*" capture="environment" hidden>
 <div class="ov" id="usersOv"><div class="sheet">
   <h3>Felhasználók</h3><p class="hint">Mindenki a közös listába rögzít. Az admin kezelheti a felhasználókat és törölhet terméket.</p>
@@ -385,7 +401,7 @@ function lineChart(lines,labels,unit){const W=320,H=170,P=8,vals=lines.flatMap(l
   <div class="axis"><span>${esc(labels[0])}</span><span>${n>1?esc(labels[n-1]):''}</span></div>
   <div class="leg">${lines.map(l=>`<span><i style="background:${l.c}"></i>${esc(l.name)}</span>`).join('')}<span>${unit?esc(unit):'100 = kezdőpont'}</span></div>`}
 const pct=v=>v==null||!isFinite(v)?'–':(v>0?'+':'')+fmt.format(Number(v.toFixed(1)))+'%';
-function renderInfl(){
+function renderInfl(){loadWeekly();
   const all=Object.values(items).filter(it=>it.entries&&it.entries.length||(gvhAll&&gvhAll[it.code]));
   const marked=all.filter(it=>it.basket);const basket=marked.length?marked:all;const codes=basket.map(it=>it.code);
   $('#cnt').textContent='Saját inflációs kosár';
@@ -414,7 +430,7 @@ function renderInfl(){
     <td><button type="button" class="star" data-star="${esc(r.it.code)}" aria-pressed="${!!r.it.basket}" aria-label="Kosárba">${r.it.basket?'★':'☆'}</button></td>
     <td><a href="#" data-k="${esc(r.it.code)}" style="color:inherit">${esc(r.it.name||'Kód '+r.it.code)}</a></td>
     <td class="r">${r.f?esc(fmt.format(r.f.p))+' → '+esc(ft(r.l.p)):'–'}</td><td class="r ${r.c>0?'up':r.c<0?'dn':''}">${pct(r.c)}</td><td class="r ${r.gc>0?'up':r.gc<0?'dn':''}">${pct(r.gc)}</td></tr>`).join('')}</tbody></table>`;
-  $('#inflView').innerHTML=h;
+  $('#inflView').innerHTML=weeklyHtml()+h;pushState();
 }
 $('#inflView').addEventListener('click',e=>{const s=e.target.closest('[data-star]');if(s){const it=items[s.dataset.star];if(it)send({action:'product',code:it.code,basket:!it.basket});return}
   const k=e.target.closest('[data-k]');if(k){e.preventDefault();openDet(k.dataset.k)}});
@@ -449,6 +465,91 @@ $('#nearList').addEventListener('click',e=>{const b=e.target.closest('[data-i]')
 $('#bkBtn').onclick=async()=>{toast('Mentés készül…',null);
   try{const r=await fetch(API+'?a=backup',{headers:H()});if(!r.ok)throw 0;const b=await r.blob();const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=`arfigyelo-mentes-${today()}.sqlite`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);toast('Mentés letöltve.',null)}
   catch{toast('A mentés letöltése nem sikerült.',null)}};
+
+// ---------- Előzmények az árbeírásból ----------
+$('#fHist').onclick=()=>{const c=current;closeAll();openDet(c)};
+
+// ---------- blokk beolvasása ----------
+let rc=null;
+async function prepImage(file){const bmp=await createImageBitmap(file);const L=2400,r=Math.min(1,L/Math.max(bmp.width,bmp.height));
+  const c=document.createElement('canvas');c.width=Math.round(bmp.width*r);c.height=Math.round(bmp.height*r);const x=c.getContext('2d');x.drawImage(bmp,0,0,c.width,c.height);
+  const d=x.getImageData(0,0,c.width,c.height),p=d.data;let mn=255,mx=0;for(let i=0;i<p.length;i+=4){const g=(p[i]*.3+p[i+1]*.59+p[i+2]*.11);p[i]=g;if(g<mn)mn=g;if(g>mx)mx=g}
+  const k=255/Math.max(1,mx-mn);for(let i=0;i<p.length;i+=4){const g=Math.max(0,Math.min(255,(p[i]-mn)*k));p[i]=p[i+1]=p[i+2]=g}x.putImageData(d,0,0);return c.toDataURL('image/jpeg',.85)}
+$('#rcBtn').onclick=()=>$('#rcIn').click();
+$('#rcIn').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  closeAll();$('#rc').innerHTML='<h3>Blokk feldolgozása…</h3><p class="hint">A szöveg felismerése a szerveren 10–30 másodperc.</p>';$('#rcOv').classList.add('on');
+  try{const img=await prepImage(f);const j=await api({a:'receipt',img,store:''});
+    if(!j.items){$('#rc').innerHTML='<h3>Nem sikerült</h3><p class="hint">'+(j.error==='ocr'?'Nem találtam szöveget a képen. Próbáld egyenesen, jó fényben, közelebbről – a blokk töltse ki a képet.':'A blokk feldolgozása nem sikerült.')+'</p><div class="act"><button type="button" data-close>Bezár</button></div>';return}
+    rc={store:j.store||here||'',date:j.date||today(),items:j.items.map((x,i)=>({...x,i,sel:x.status==='ok'}))};drawRc()}
+  catch{$('#rc').innerHTML='<h3>Nem sikerült</h3><p class="hint">Nem érem el a szervert – a blokk-beolvasáshoz kapcsolat kell.</p><div class="act"><button type="button" data-close>Bezár</button></div>'}});
+function drawRc(){
+  const ok=rc.items.filter(x=>x.status==='ok'),ch=rc.items.filter(x=>x.status==='check'),nw=rc.items.filter(x=>x.status==='new');
+  const opts=[...new Set([...STORES.map(x=>x[0]),rc.store].filter(Boolean))];
+  const qty=x=>x.qty>1?` <span class="hint">(${fmt.format(x.qty)} db)</span>`:'';
+  const row=x=>x.code?`<div class="rcr" data-i="${x.i}"><input type="checkbox" data-sel ${x.sel?'checked':''} aria-label="Rögzítés">
+    <span class="n">${esc(x.name)}${qty(x)}</span><span class="num">${esc(ft(x.unit))}</span><span class="t">${esc(x.text)}${x.why?' – '+esc(x.why):''}</span></div>`
+   :`<div class="rcr" data-i="${x.i}"><span></span><span class="n" style="font-family:ui-monospace,monospace;font-weight:500">${esc(x.text)}${qty(x)}</span><span class="num">${esc(ft(x.unit))}</span>
+    <span style="grid-column:2/4"><button type="button" data-pair>Párosítás egy termékkel</button></span></div>`;
+  $('#rc').innerHTML=`<h3>Blokk</h3>
+  <div class="grid2" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:8px">
+    <label style="margin:0">Bolt<select id="rcStore" style="width:100%;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font:inherit">${opts.map(o=>`<option ${sKey(o)===sKey(rc.store)?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
+    <label style="margin:0">Dátum<input type="date" id="rcDate" value="${esc(rc.date)}"></label></div>
+  <p class="hint">Csak azok a sorok vannak előre kijelölve, amelyeket ebben a láncban már párosítottatok egy termékkel, és az áruk is szokásos. Semmi nem kerül mentésre a gomb megnyomása nélkül.</p>
+  <div class="rcs">Biztosan azonosítva (${ok.length})</div>${ok.map(row).join('')||'<p class="hint">Még nincs – párosítsd lent a sorokat, legközelebb ezek maguktól felismerődnek.</p>'}
+  ${ch.length?`<div class="rcs">Ellenőrizendő (${ch.length})</div>${ch.map(row).join('')}`:''}
+  ${nw.length?`<div class="rcs">Nem azonosított sorok (${nw.length})</div>${nw.map(row).join('')}`:''}
+  <div class="act"><button type="button" data-close>Mégse</button><button class="pri" type="button" id="rcSave">Kijelöltek mentése (${rc.items.filter(x=>x.sel&&x.code).length})</button></div>`;
+  $('#rcStore').onchange=e=>{rc.store=e.target.value;toast('Más láncnál a párosítások is mások – a blokkot érdemes újra beolvasni, ha a bolt rossz volt.',null)};
+  $('#rcDate').onchange=e=>{rc.date=e.target.value||today()};
+  $('#rcSave').onclick=saveRc;
+}
+$('#rc').addEventListener('click',e=>{const r=e.target.closest('[data-i]');if(!r)return;const x=rc.items[Number(r.dataset.i)];
+  if(e.target.matches('[data-sel]')){x.sel=e.target.checked;$('#rcSave').textContent=`Kijelöltek mentése (${rc.items.filter(y=>y.sel&&y.code).length})`;return}
+  if(e.target.closest('[data-pair]'))openPick(x)});
+function saveRc(){const done=new Set();let n=0,t=Date.now();
+  rc.items.forEach(x=>{if(!x.sel||!x.code||done.has(x.code))return;done.add(x.code);send({action:'price',code:x.code,p:x.unit,s:rc.store,d:rc.date,t:t++});n++});
+  closeAll();toast(n?`${n} ár rögzítve a blokkról.`:'Nem volt kijelölt sor.',null);if(rc.store)setHere(rc.store)}
+let pickFor=null;
+function openPick(x){pickFor=x;$('#pickLine').textContent=`Blokksor: „${x.text}” – ${ft(x.unit)}`;$('#pickQ').value='';drawPick();$('#pickOv').classList.add('on');setTimeout(()=>$('#pickQ').focus(),60)}
+function drawPick(){const q=$('#pickQ').value.trim().toLowerCase();
+  const l=Object.values(items).filter(it=>!q||(it.name||'').toLowerCase().includes(q)||it.code.includes(q)).sort((a,b)=>(a.name||'').localeCompare(b.name||'','hu')).slice(0,80);
+  $('#pickList').innerHTML=l.map(it=>`<button type="button" data-c="${esc(it.code)}">${esc(it.name||'Kód '+it.code)}</button>`).join('')||'<p class="hint">Nincs találat.</p>'}
+$('#pickQ').addEventListener('input',drawPick);
+$('#pickClose').onclick=()=>$('#pickOv').classList.remove('on');
+$('#pickList').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(!b||!pickFor)return;const c=b.dataset.c,it=items[c];
+  if(!rc.store){toast('Előbb válaszd ki a boltot a blokk tetején.',null);return}
+  send({action:'rmap',code:c,store:rc.store,key:pickFor.key,text:pickFor.text});
+  rc.items.forEach(y=>{if(y.key===pickFor.key){y.code=c;y.name=it?it.name:c;y.status='ok';y.sel=true}});
+  $('#pickOv').classList.remove('on');drawRc();toast('Párosítva – legközelebb ez a sor magától felismerődik.',null)});
+
+// ---------- heti összefoglaló + értesítés ----------
+let wk=null,wkAt=0;
+async function loadWeekly(force){if(!tok||(!force&&wk&&Date.now()-wkAt<300000))return;try{const r=await fetch(API+'?a=weekly',{headers:H()});const j=await r.json();if(!j.error){wk=j;wkAt=Date.now();if(view==='infl')render()}}catch{}}
+function weeklyHtml(){if(!wk)return'<div class="wk"><h4>Heti összefoglaló</h4><p class="hint">Betöltés…</p></div>';
+  const li=(a,f)=>a.length?a.map(f).join(''):'<p class="hint" style="margin:4px 0">–</p>';
+  return `<div class="wk" id="heti"><h4>Heti összefoglaló</h4>
+  <div class="row2"><span>Kosár a héten (GVH${wk.days&&wk.days<7?`, ${wk.days} napos összevetés`:''})</span><b class="${wk.basketChg>0?'up':wk.basketChg<0?'dn':''}">${wk.basketChg==null?'még nincs elég adat':pct(wk.basketChg)}</b></div>
+  <div class="row2"><span>Rögzített árak az elmúlt 7 napban</span><b>${wk.records}${wk.recorders>1?` (${wk.recorders} fő)`:''}</b></div>
+  <div class="sub">Akciós most a kosaradból</div>${li(wk.deals,d=>`<div class="row2"><span>${esc(d.name)} ${badge(d.chain)}</span><span class="num">${esc(ft(d.price))} <s style="color:var(--mute);font-weight:400">${esc(ft(d.normal))}</s></span></div>`)}
+  <div class="sub">Drágult a héten</div>${li(wk.up.slice(0,5),r=>`<div class="row2"><span>${esc(r.name)}</span><b class="up">${pct(r.chg)}</b></div>`)}
+  <div class="sub">Olcsóbb lett</div>${li(wk.down.slice(0,5),r=>`<div class="row2"><span>${esc(r.name)}</span><b class="dn">${pct(r.chg)}</b></div>`)}
+  <div class="act" style="margin-top:12px"><button type="button" id="pushBtn">…</button></div><p class="hint" id="pushMsg"></p></div>`}
+const b64u2u8=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');s+='='.repeat((4-s.length%4)%4);const b=atob(s);return Uint8Array.from(b,c=>c.charCodeAt(0))};
+async function pushState(){const btn=$('#pushBtn');if(!btn)return;
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){btn.textContent='Értesítés ezen az eszközön nem érhető el';btn.disabled=true;
+    $('#pushMsg').textContent='iPhone-on az értesítéshez az appot a kezdőképernyőre kell tenni (Megosztás › Főképernyőhöz adás), és onnan megnyitni.';return}
+  const reg=await navigator.serviceWorker.ready;const sub=await reg.pushManager.getSubscription();
+  btn.textContent=sub?'Értesítés bekapcsolva ✓ – kikapcsolás':'Hétfőnként értesítést kérek';btn.dataset.on=sub?'1':'';
+  $('#pushMsg').textContent=sub?'Minden hétfő reggel értesítés jön erre az eszközre.':''}
+document.addEventListener('click',async e=>{if(e.target.id!=='pushBtn')return;const btn=e.target;btn.disabled=true;
+  try{const reg=await navigator.serviceWorker.ready;
+    if(btn.dataset.on){const sub=await reg.pushManager.getSubscription();if(sub){await api({a:'pushUnsub',endpoint:sub.endpoint});await sub.unsubscribe()}}
+    else{if(await Notification.requestPermission()!=='granted'){$('#pushMsg').textContent='Az értesítés nincs engedélyezve a böngészőben.';btn.disabled=false;return}
+      const k=(await (await fetch(API+'?a=vapid',{headers:H()})).json()).key;
+      const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u2u8(k)});
+      await api({a:'pushSub',endpoint:sub.endpoint});await api({a:'pushTest'});toast('Bekapcsolva – küldtem egy próba értesítést.',null)}
+  }catch{$('#pushMsg').textContent='Nem sikerült beállítani az értesítést.'}
+  btn.disabled=false;pushState()});
 
 // ---------- export ----------
 async function doExport(kind){toast('Export készül…',null);
@@ -512,7 +613,7 @@ $('#codeForm').addEventListener('submit',e=>{e.preventDefault();const c=$('#code
 // ---------- price form ----------
 function showFormImg(){const it=items[current];const u=pendingImg||safeImg(it&&it.img);$('#fImgBox').outerHTML=u?`<img class="th" id="fImgBox" src="${u}" alt="">`:`<span class="th" id="fImgBox">${esc(((it&&it.name)||'#').charAt(0).toUpperCase())}</span>`}
 function openForm(code,img){
-  current=String(code);const it=items[current];pendingImg=(!it||!safeImg(it.img))?img:null;showFormImg();
+  current=String(code);const it=items[current];$('#fHist').hidden=!(it&&it.entries&&it.entries.length);pendingImg=(!it||!safeImg(it.img))?img:null;showFormImg();
   $('#fTitle').textContent=it?(it.name||'Kód '+current):'Új termék';
   $('#fName').value='';$('#nameWrap').hidden=!!(it&&it.name);$('#fPrice').value='';
   const s=it&&it.entries.length&&stats(it);
@@ -603,6 +704,7 @@ $('#tUndo').onclick=()=>{if(undoFn)undoFn();undoFn=null;$('#toast').classList.re
 
 if(!tok)showLogin();else{$('#app').hidden=false;showMe();rebuild();syncLabel();flush();showHereShop()}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(location.hash==='#heti'&&tok){view='infl';document.querySelectorAll('.tabs [data-v]').forEach(x=>x.setAttribute('aria-selected',x.dataset.v==='infl'));render();loadGvhAll();loadWeekly(true)}
 window.addEventListener('offline',()=>setSync('wait',(outbox.length?outbox.length+' mentés vár – ':'')+'offline'));
 }
 </script>
