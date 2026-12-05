@@ -141,8 +141,8 @@ table.it td{padding:8px 4px;border-bottom:1px solid var(--line);vertical-align:m
   <b>Beolvasás</b><span>Tartsd a kamerát a vonalkódra – magától felismeri.</span>
   <svg viewBox="0 0 150 70" aria-hidden="true"><g fill="#141414" id="bars"></g></svg>
 </button>
-<button type="button" id="rcBtn" class="rcb">Blokk beolvasása <small>– fotózás vagy a fotóid közül</small></button>
-<input id="rcIn" type="file" accept="image/*" hidden>
+<button type="button" id="rcBtn" class="rcb">Blokk beolvasása <small>– fotó, galéria vagy PDF e-blokk</small></button>
+<input id="rcIn" type="file" accept="image/*,application/pdf,.pdf" hidden>
 <p id="status" role="status"></p>
 <div class="tabs" role="tablist"><button type="button" role="tab" data-v="list" aria-selected="true">Termékek</button><button type="button" role="tab" data-v="hist" aria-selected="false">Történet</button><button type="button" role="tab" data-v="infl" aria-selected="false">Infláció</button></div>
 <div class="lh"><h2 id="cnt">Termékek</h2><input id="q" type="search" placeholder="Keresés"></div>
@@ -478,8 +478,10 @@ async function prepImage(file){const bmp=await createImageBitmap(file);const L=2
 $('#rcBtn').onclick=()=>$('#rcIn').click();
 $('#rcIn').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
   closeAll();$('#rc').innerHTML='<h3>Blokk feldolgozása…</h3><p class="hint">A szöveg felismerése a szerveren 10–30 másodperc.</p>';$('#rcOv').classList.add('on');
-  try{const img=await prepImage(f);const j=await api({a:'receipt',img,store:''});
-    if(!j.items){$('#rc').innerHTML='<h3>Nem sikerült</h3><p class="hint">'+(j.error==='ocr'?'Nem találtam szöveget a képen. Próbáld egyenesen, jó fényben, közelebbről – a blokk töltse ki a képet.':'A blokk feldolgozása nem sikerült.')+'</p><div class="act"><button type="button" data-close>Bezár</button></div>';return}
+  try{const isPdf=f.type==='application/pdf'||/\.pdf$/i.test(f.name);
+    if(isPdf&&f.size>6e6){$('#rc').innerHTML='<h3>Túl nagy PDF</h3><p class="hint">Legfeljebb 6 MB-os PDF tölthető fel.</p><div class="act"><button type="button" data-close>Bezár</button></div>';return}
+    const img=isPdf?await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok('data:application/pdf;base64,'+String(r.result).split(',')[1]);r.onerror=no;r.readAsDataURL(f)}):await prepImage(f);const j=await api({a:'receipt',img,store:''});
+    if(!j.items){$('#rc').innerHTML='<h3>Nem sikerült</h3><p class="hint">'+(j.error==='ocr'?(isPdf?'Nem találtam olvasható blokkot a PDF-ben.':'Nem találtam szöveget a képen. Próbáld egyenesen, jó fényben, közelebbről – a blokk töltse ki a képet.'):'A blokk feldolgozása nem sikerült.')+'</p><div class="act"><button type="button" data-close>Bezár</button></div>';return}
     rc={store:j.store||here||'',date:j.date||today(),items:j.items.map((x,i)=>({...x,i,sel:x.status==='ok'}))};drawRc()}
   catch{$('#rc').innerHTML='<h3>Nem sikerült</h3><p class="hint">Nem érem el a szervert – a blokk-beolvasáshoz kapcsolat kell.</p><div class="act"><button type="button" data-close>Bezár</button></div>'}});
 function drawRc(){

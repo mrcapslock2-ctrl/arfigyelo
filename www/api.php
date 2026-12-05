@@ -382,10 +382,20 @@ if ($a === 'gvhall') {
 // blokk beolvasása: szövegfelismerés a szerveren, csak a biztosan azonosítható sorok kerülnek előre kijelölésre
 if ($a === 'receipt') {
   $img = (string)($body['img'] ?? '');
-  if (!preg_match('#^data:image/(jpeg|png|webp);base64,#', $img, $mm)) out(['error' => 'kep'], 400);
+  if (!preg_match('#^data:(image/(?:jpeg|png|webp)|application/pdf);base64,#', $img, $mm)) out(['error' => 'kep'], 400);
   $bin = base64_decode(substr($img, strpos($img, ',') + 1), true); if (!$bin || strlen($bin) > 8000000) out(['error' => 'kep'], 400);
   $tmp = tempnam(sys_get_temp_dir(), 'blokk'); file_put_contents($tmp, $bin);
-  $txt = (string)shell_exec('timeout 60 tesseract ' . escapeshellarg($tmp) . ' stdout -l hun --oem 1 --psm 6 2>/dev/null'); @unlink($tmp);
+  if ($mm[1] === 'application/pdf') {
+    if (substr($bin, 0, 5) !== '%PDF-') { @unlink($tmp); out(['error' => 'kep'], 400); }
+    // e-blokk: ha van szövegréteg, azt olvassuk ki (pontos); ha szkennelt, oldalanként OCR
+    $txt = (string)shell_exec('timeout 30 pdftotext -layout -l 4 ' . escapeshellarg($tmp) . ' - 2>/dev/null');
+    if (strlen(preg_replace('/\s+/', '', $txt)) < 40) {
+      $txt = ''; $pre = $tmp . '-p';
+      shell_exec('timeout 60 pdftoppm -r 300 -gray -png -l 4 ' . escapeshellarg($tmp) . ' ' . escapeshellarg($pre) . ' 2>/dev/null');
+      foreach (glob($pre . '*.png') ?: [] as $pg) { $txt .= (string)shell_exec('timeout 60 tesseract ' . escapeshellarg($pg) . ' stdout -l hun --oem 1 --psm 6 2>/dev/null') . "\n"; @unlink($pg); }
+    } else $txt = preg_replace('/[ \t]{2,}/', ' ', $txt);
+    @unlink($tmp);
+  } else { $txt = (string)shell_exec('timeout 60 tesseract ' . escapeshellarg($tmp) . ' stdout -l hun --oem 1 --psm 6 2>/dev/null'); @unlink($tmp); }
   if (trim($txt) === '') out(['error' => 'ocr'], 422);
   $r = parseReceipt($txt);
   $store = (string)($body['store'] ?? '') ?: $r['store'];
