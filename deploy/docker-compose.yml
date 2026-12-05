@@ -1,0 +1,15 @@
+# Árfigyelő – a weboldal a ./www, az adatbázis a ./data mappában van (a frissítés a ./data-hoz nem nyúl)
+services:
+  web:
+    build: .
+    container_name: arfigyelo-web-1
+    restart: unless-stopped
+    volumes:
+      - ./www:/var/www/html:ro
+      - ./data:/var/arfigyelo
+    networks:
+      - proxy
+networks:
+  proxy:
+    external: true
+    name: azbeszt_default
